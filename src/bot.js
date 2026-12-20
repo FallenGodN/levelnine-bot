@@ -320,8 +320,38 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       const emp = E.byId(db, +b); if (!emp) return;
       if (a === 'code') {
         const code = E.makeLinkCode(db, emp.id);
-        await say(ctx, `Код прив'язки для <b>${esc(emp.name)}</b>: <code>${code}</code>\n\nПерешліть працівнику: відкрити бота @${botInfo ? botInfo.username : bot.botInfo.username}, натиснути Start і надіслати цей код. Код одноразовий.`);
+        const link = `https://t.me/${botInfo ? botInfo.username : bot.botInfo.username}?start=${code}`;
+        await say(ctx, `🔗 Прив'язка для <b>${esc(emp.name)}</b>\nПерешліть працівнику повідомлення нижче. Він натискає посилання, потім <b>Start</b> — і акаунт прив'язано. Посилання одноразове: спрацює для першого, хто його відкриє.\n\nЗапасний спосіб: відкрити бота і надіслати код <code>${code}</code>.`);
+        await say(ctx, `Привіт! Це бот обліку LEVEL NINE GYM.\nНатисни посилання і потім кнопку Start — бот одразу тебе підключить:\n${link}`);
         return;
+      }
+      if (a === 'name') {
+        if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Перейменувати може лише власник' }); return 'answered'; }
+        setFlow(uid, { name: 'emname', data: { id: emp.id } });
+        await say(ctx, `Нове ім'я для <b>${esc(emp.name)}</b>:`, cancelKb());
+        return;
+      }
+      if (a === 'del') {
+        if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Видаляти може лише власник' }); return 'answered'; }
+        if (E.hasHistory(db, emp.id)) { await say(ctx, `У <b>${esc(emp.name)}</b> є зміни або операції, тому видалити назавжди не можна — інакше зникне історія зарплати.\nНатисніть «🚫 Прибрати зі списку»: працівник зникне з меню й звітів, а історія збережеться.`); return; }
+        await say(ctx, `Видалити <b>${esc(emp.name)}</b> назавжди? Історії в нього немає.`, new InlineKeyboard().text('🗑 Так, видалити', `em:delok:${emp.id}`).text('❌ Ні', 'fx:cancel'));
+        return;
+      }
+      if (a === 'delok') {
+        if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Видаляти може лише власник' }); return 'answered'; }
+        const r = E.remove(db, emp.id, ctx.emp.id);
+        await dropButtons(ctx);
+        if (!r.ok) return say(ctx, `❌ ${esc(r.reason)}`);
+        await say(ctx, `🗑 ${esc(emp.name)} видалено.`);
+        await notify.event(`👥 ${esc(ctx.emp.name)} видалив(ла) працівника ${esc(emp.name)}`, { actorTgId: uid });
+        return;
+      }
+      if (a === 'full') {
+        if (ctx.emp.role !== 'owner') { await ctx.answerCallbackQuery({ text: 'Повні права дає лише власник' }); return 'answered'; }
+        if (emp.role === 'owner') return;
+        E.setRole(db, emp.id, emp.role === 'coowner' ? 'admin' : 'coowner', ctx.emp.id);
+        await say(ctx, `✅ ${esc(emp.name)} тепер ${E.roleText(E.byId(db, emp.id))}.`);
+        return showEmployee(ctx, emp.id);
       }
       if (a === 'tg') { setFlow(uid, { name: 'emtg', data: { id: emp.id } }); await say(ctx, `Введіть Telegram ID для <b>${esc(emp.name)}</b> (працівник бачить свій ID командою /id у боті):`, cancelKb()); return; }
       if (a === 'unlink') { E.unlink(db, emp.id, ctx.emp.id); await say(ctx, `🔓 Прив'язку ${esc(emp.name)} знято.`); return showEmployee(ctx, emp.id); }
@@ -342,14 +372,15 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       if (a === 'adm') {
         if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Права змінює лише власник' }); return 'answered'; }
         if (emp.role === 'owner') return;
-        E.setRole(db, emp.id, emp.role === 'admin' ? 'employee' : 'admin', ctx.emp.id);
+        if (emp.role === 'coowner' && ctx.emp.role !== 'owner') { await ctx.answerCallbackQuery({ text: 'Права співвласника змінює лише власник' }); return 'answered'; }
+        E.setRole(db, emp.id, emp.role === 'employee' ? 'admin' : 'employee', ctx.emp.id);
         await say(ctx, `✅ ${esc(emp.name)} тепер ${E.roleText(E.byId(db, emp.id))}.`);
         return showEmployee(ctx, emp.id);
       }
       if (a === 'act') {
         if (emp.role === 'owner') return;
         E.setActive(db, emp.id, !emp.active, ctx.emp.id);
-        await say(ctx, emp.active ? `🚫 ${esc(emp.name)} деактивовано (не входить у звіти).` : `✅ ${esc(emp.name)} знову активний.`);
+        await say(ctx, emp.active ? `🚫 ${esc(emp.name)} прибрано зі списку. Історія збережена; повернути можна тут же кнопкою «✅ Повернути».` : `✅ ${esc(emp.name)} знову в списку.`);
         return showEmployee(ctx, emp.id);
       }
     }
@@ -484,7 +515,13 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (emp.telegram_id) kb.text('🔓 Відв\'язати Telegram', `em:unlink:${emp.id}`).row();
     else kb.text('🔗 Код прив\'язки', `em:code:${emp.id}`).text('✏️ Ввести Telegram ID', `em:tg:${emp.id}`).row();
     if (emp.pay_type !== 'none') kb.text('💵 Змінити ставку', `em:rate:${emp.id}`).text('💰 Зарплата', `sal:e:${emp.id}:${p}`).row().text('⛔ Штрафи', `op:l:fine:${emp.id}`).text('📜 Усі операції', `op:l:all:${emp.id}`).row();
-    if (emp.role !== 'owner') kb.text(emp.role === 'admin' ? '👤 Зняти адміна' : '👑 Зробити адміном', `em:adm:${emp.id}`).text(emp.active ? '🚫 Деактивувати' : '✅ Активувати', `em:act:${emp.id}`);
+    if (E.isOwner(ctx.emp)) kb.text("✏️ Перейменувати", `em:name:${emp.id}`);
+    if (emp.role !== 'owner') {
+      kb.text(emp.active ? '🚫 Прибрати зі списку' : '✅ Повернути', `em:act:${emp.id}`).row();
+      kb.text(emp.role === 'employee' ? '👑 Зробити адміном' : '👤 Зняти права', `em:adm:${emp.id}`);
+      if (ctx.emp.role === 'owner') kb.text(emp.role === 'coowner' ? '⭐ Зняти повні права' : '⭐ Повні права', `em:full:${emp.id}`);
+      if (E.isOwner(ctx.emp) && !E.hasHistory(db, emp.id)) kb.row().text('🗑 Видалити назавжди', `em:del:${emp.id}`);
+    }
     const lines = [
       `<b>${esc(emp.name)}</b> — ${E.roleText(emp)}${emp.active ? '' : ' · неактивний'}`,
       `Оплата: ${E.payText(emp)}`,
@@ -1023,6 +1060,15 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         await menu(ctx, `✅ Зміну додано: ${esc(r.shift.name)} ${esc(S.line(r.shift))}`);
         return notify.event(`📝 ${esc(ctx.emp.name)} додав(ла) зміну ${esc(r.shift.name)}: ${esc(S.line(r.shift))}`, { actorTgId: uid });
       }
+    }
+    if (f.name === 'emname') {
+      if (!E.isOwner(ctx.emp)) { clearFlow(uid); return menu(ctx, 'Перейменувати може лише власник.'); }
+      const r = E.rename(db, f.data.id, text, ctx.emp.id);
+      if (!r.ok) return say(ctx, `❌ ${esc(r.reason)}. Введіть інше ім'я:`, cancelKb());
+      clearFlow(uid);
+      await menu(ctx, `✅ ${esc(r.before)} тепер <b>${esc(r.emp.name)}</b>. Зміни, зарплата й операції залишились за цим працівником.`);
+      await notify.event(`👥 ${esc(ctx.emp.name)} перейменував(ла) працівника: ${esc(r.before)} → ${esc(r.emp.name)}`, { actorTgId: uid });
+      return showEmployee(ctx, r.emp.id);
     }
     if (f.name === 'emtg') {
       const id = Number(text); if (!Number.isInteger(id) || id <= 0) return say(ctx, 'Telegram ID — це число, наприклад 123456789:', cancelKb());

@@ -68,7 +68,8 @@ test('OWNER_TELEGRAM_ID reassigns the owner; EXTRA_ADMINS creates admins without
   assert.strictEqual(E.owner(db).telegram_id, 222);
   assert.strictEqual(E.byTelegram(db, 111), null);
   const mx = E.byTelegram(db, 947529523);
-  assert.deepStrictEqual([mx.name, mx.role, mx.pay_type], ['Максим', 'admin', 'none']);
+  assert.deepStrictEqual([mx.name, mx.role, mx.pay_type], ['Максим', 'coowner', 'none']); // CO_OWNERS: розробник бота має права власника
+  assert.deepStrictEqual([E.isOwner(mx), E.isAdmin(mx), E.roleText(mx), E.owner(db).telegram_id], [true, true, 'співвласник (повні права)', 222]);
   assert.doesNotMatch(JSON.stringify(P.monthlyReport(db, '2026-09').rows.map((r) => r.emp.name)), /Максим/);
   db.close(); config.ownerTelegramId = 0; config.extraAdmins = [];
 });
@@ -268,4 +269,22 @@ test('help: sections, articles, media, edit, delete', () => {
   assert.strictEqual(H.search(db, 'абонемент').length, 1);
   H.remove(db, a.id, 4);
   assert.strictEqual(H.byId(db, a.id), null);
+});
+
+test('employees: rename keeps history, duplicate names refused; delete only without history; roles', () => {
+  const db = fresh(); const yu = byName(db, 'Юлія'); const so = byName(db, 'Софія'); const ow = byName(db, 'Власник');
+  S.start(db, yu, at('2026-12-01', '09:00')); S.end(db, yu, at('2026-12-01', '15:00'));
+  const r = E.rename(db, yu.id, '  Юлія   К. ', ow.id);
+  assert.deepStrictEqual([r.ok, r.before, r.emp.name], [true, 'Юлія', 'Юлія К.']);
+  assert.strictEqual(P.accruedMonth(db, E.byId(db, yu.id), '2026-12'), 600); // зміни лишились за нею
+  assert.strictEqual(E.rename(db, yu.id, 'Яна', ow.id).ok, false);
+  assert.strictEqual(E.rename(db, yu.id, 'Я', ow.id).ok, false);
+  assert.deepStrictEqual([E.hasHistory(db, yu.id), E.hasHistory(db, so.id)], [true, false]);
+  assert.match(E.remove(db, yu.id, ow.id).reason, /лише прибрати зі списку/);
+  assert.strictEqual(E.remove(db, ow.id, ow.id).ok, false);
+  assert.strictEqual(E.remove(db, so.id, ow.id).ok, true);
+  assert.strictEqual(E.byId(db, so.id), null);
+  E.setRole(db, yu.id, 'coowner', ow.id);
+  assert.deepStrictEqual([E.isOwner(E.byId(db, yu.id)), E.owner(db).id], [true, ow.id]);
+  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM audit WHERE action IN ('employee.rename','employee.delete')").get().c, 2);
 });

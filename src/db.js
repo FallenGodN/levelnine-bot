@@ -200,6 +200,8 @@ function open(file) {
     if (!has) db.prepare("INSERT INTO employees (name, role, pay_type, rate, gender, telegram_id) VALUES (?, 'admin', 'none', 0, 'm', ?)").run(a.name, a.telegram_id);
     else if (has.role === 'employee') db.prepare("UPDATE employees SET role = 'admin' WHERE id = ?").run(has.id);
   }
+  // співвласник — лише якщо така людина вже є в базі (нових записів не створюємо)
+  for (const id of config.coOwners || []) db.prepare("UPDATE employees SET role = 'coowner' WHERE telegram_id = ? AND role IN ('employee','admin')").run(id);
   db.file = dbFile;
   db.setting = (k, v) => {
     if (v === undefined) { const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(k); return r ? r.value : null; }

@@ -21,6 +21,8 @@ const config = {
   adminChatId: Number(env('ADMIN_CHAT_ID', 0)) || 0,
   // Додаткові адміністратори без зарплати: EXTRA_ADMINS=947529523:Максим,123456:Олена
   extraAdmins: String(env('EXTRA_ADMINS', '')).split(',').map((s) => s.trim()).filter(Boolean).map((s) => { const [id, ...n] = s.split(':'); return { telegram_id: Number(id), name: n.join(':').trim() || `Адмін ${id}` }; }).filter((a) => a.telegram_id > 0),
+  // Співвласники: усі права власника (ставки, бонуси, виправлення записів). За замовчуванням — розробник бота; CO_OWNERS=0 вимикає.
+  coOwners: String(env('CO_OWNERS', '947529523')).split(',').map((x) => Number(x.trim())).filter((n) => n > 0),
   dailyReportTime: env('DAILY_REPORT_TIME', '22:30'),
   backupTime: env('BACKUP_TIME', '03:30'),
   dataDir: path.resolve(env('DATA_DIR', './data')),

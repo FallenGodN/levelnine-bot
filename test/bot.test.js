@@ -77,9 +77,14 @@ test('linking by code, attendance to the minute, owner + group notified, employe
   await h.text(OWNER, B.employees);
   await h.cb(OWNER, 'em:v:1');
   await h.cb(OWNER, 'em:code:1');
-  const code = h.lastText(OWNER).match(/<code>(\d{6})<\/code>/)[1];
-  await h.text(YU, code);
+  const code = h.sent(OWNER)[h.sent(OWNER).length - 2].text.match(/<code>(\d{6})<\/code>/)[1];
+  // друге повідомлення — готове для пересилання, з посиланням в один тап
+  assert.match(h.lastText(OWNER), new RegExp(`Натисни посилання і потім кнопку Start[\\s\\S]*https://t\\.me/test_bot\\?start=${code}$`));
+  await h.text(YU, `/start ${code}`); // саме це надсилає Telegram, коли працівник відкрив посилання і натиснув Start
   assert.match(h.lastText(YU), /Ви — <b>Юлія<\/b>/);
+  // посилання одноразове: другий акаунт за ним уже не прив'яжеться
+  await h.text(7777, `/start ${code}`);
+  assert.match(h.lastText(7777), /Код не знайдено або вже використано/);
   const kb = h.kbTexts(h.last(YU));
   for (const b of ['🟢 Прийшла', '🔴 Пішла', B.stats, B.salary, B.cash, B.photo, B.problem, B.help]) assert.ok(kb.includes(b), `missing ${b}`);
   assert.doesNotMatch(kb, /ТЕРМІНОВО|Кабінет|Штраф|Виручка|Операції/);
@@ -519,4 +524,67 @@ test('editing: the owner fixes amount and comment or deletes a record; admins an
   await h.cb(YU, `op:v:${f.id}`); await h.cb(YU, `op:dok:${f.id}`);
   assert.strictEqual(h.sent(YU).length, n);
   assert.strictEqual(P.getLedger(h.db, f.id).deleted_at, null);
+});
+
+test('staff management: rename, remove from the list, delete forever, co-owner has owner rights but events go to the owner', async () => {
+  const h = await harness();
+  const MAX = 947529523;
+  E.link(h.db, 1, YU, null);
+  const mx = E.add(h.db, { name: 'Максим', pay_type: 'none', rate: 0, gender: 'm', role: 'admin' }, null);
+  E.link(h.db, mx.id, MAX, null);
+  S.start(h.db, E.byId(h.db, 1), new Date(Date.now() - 3600000)); S.end(h.db, E.byId(h.db, 1), new Date(Date.now() - 60000));
+  // адміністратор не може перейменувати, видалити чи змінити ставку
+  await h.cb(MAX, 'em:v:1');
+  assert.doesNotMatch(h.kbTexts(h.last(MAX)), /em:name|em:del|em:full/);
+  await h.cb(MAX, 'em:name:1'); await h.cb(MAX, 'em:delok:4'); await h.cb(MAX, 'em:rate:1');
+  assert.strictEqual(E.byId(h.db, 4).name, 'Софія');
+  // власник дає повні права
+  await h.cb(OWNER, `em:v:${mx.id}`);
+  assert.match(h.kbTexts(h.last(OWNER)), new RegExp(`em:name:${mx.id}[\\s\\S]*em:act:${mx.id}[\\s\\S]*em:adm:${mx.id}[\\s\\S]*em:full:${mx.id}`));
+  await h.cb(OWNER, `em:full:${mx.id}`);
+  assert.strictEqual(E.byId(h.db, mx.id).role, 'coowner');
+  assert.match(h.sent(OWNER).map((p) => p.text).join('\n'), /Максим тепер співвласник \(повні права\)/);
+  // співвласник: перейменування
+  await h.cb(MAX, 'em:v:1');
+  assert.match(h.kbTexts(h.last(MAX)), /em:name:1/);
+  assert.doesNotMatch(h.kbTexts(h.last(MAX)), /em:del:1|em:full/); // у Юлії є історія; повні права роздає лише власник
+  await h.cb(MAX, 'em:name:1'); await h.text(MAX, 'Яна');
+  assert.match(h.lastText(MAX), /Працівник «Яна» уже є/);
+  await h.text(MAX, 'Юлія Коваль');
+  assert.strictEqual(E.byId(h.db, 1).name, 'Юлія Коваль');
+  assert.match(h.sent(MAX).map((p) => p.text).join('\n'), /Юлія тепер <b>Юлія Коваль<\/b>/);
+  assert.match(h.lastText(OWNER), /Максим перейменував\(ла\) працівника: Юлія → Юлія Коваль/); // власник бачить усе
+  // видалення назавжди — лише без історії
+  await h.cb(MAX, 'em:del:1');
+  assert.match(h.lastText(MAX), /видалити назавжди не можна/);
+  await h.cb(MAX, 'em:v:4');
+  assert.match(h.kbTexts(h.last(MAX)), /em:del:4/);
+  await h.cb(MAX, 'em:del:4'); await h.cb(MAX, 'em:delok:4');
+  assert.strictEqual(E.byId(h.db, 4), null);
+  assert.match(h.lastText(OWNER), /видалив\(ла\) працівника Софія/);
+  // прибрати зі списку й повернути
+  await h.cb(MAX, 'em:act:1');
+  assert.strictEqual(E.byId(h.db, 1).active, 0);
+  assert.match(h.sent(MAX).map((p) => p.text).join('\n'), /прибрано зі списку\. Історія збережена/);
+  await h.text(YU, '/start');
+  assert.match(h.lastText(YU), /ще не прив'язано/); // прибраний працівник ботом не користується
+  await h.cb(MAX, 'em:act:1');
+  assert.strictEqual(E.byId(h.db, 1).active, 1);
+  // співвласник: ставка, умови бонусів, виправлення записів
+  await h.cb(MAX, 'em:rate:1'); await h.text(MAX, '120');
+  await h.cb(MAX, `em:rateok:1:${h.kbTexts(h.last(MAX)).match(/em:rateok:1:([0-9a-f]+)/)[1]}`);
+  assert.strictEqual(E.byId(h.db, 1).rate, 120);
+  await h.cb(MAX, 'br:add'); await h.text(MAX, '5000'); await h.cb(MAX, 'br:unit:uah'); await h.text(MAX, '100');
+  assert.strictEqual(V.rules(h.db).tiers.length, 1);
+  const f = P.addLedger(h.db, { emp_id: 1, type: 'fine', amount: 300, admin_id: mx.id, idem_key: 'z' });
+  await h.cb(MAX, `op:a:${f.id}`); await h.text(MAX, '30');
+  assert.strictEqual(P.getLedger(h.db, f.id).amount, 30);
+  // але власника співвласник не чіпає, і сам собі права не роздає
+  await h.cb(MAX, `em:full:1`); await h.cb(MAX, `em:act:${E.owner(h.db).id}`);
+  assert.deepStrictEqual([E.byId(h.db, 1).role, E.owner(h.db).active], ['employee', 1]);
+  // сповіщення про події йдуть власнику, не співвласнику
+  const n = h.sent(MAX).length;
+  await h.text(YU, '🟢 Прийшла');
+  assert.strictEqual(h.sent(MAX).length, n);
+  assert.match(h.lastText(OWNER), /Юлія Коваль<\/b> прийшла/);
 });
