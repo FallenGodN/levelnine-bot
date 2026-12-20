@@ -8,6 +8,7 @@ const E = require('./employees');
 const S = require('./shifts');
 const P = require('./payroll');
 const R = require('./reports');
+const V = require('./revenue');
 const { esc } = require('./notify');
 
 function dailyReportText(db, date, now = new Date()) {
@@ -18,8 +19,11 @@ function dailyReportText(db, date, now = new Date()) {
   const absent = emps.filter((e) => !cameIds.has(e.id)).map((e) => `• ${esc(e.name)}`);
   const working = S.working(db).map((s) => `• ${esc(s.name)} з ${T.uaDateTime(s.started_at)}`);
   const auto = shifts.filter((s) => s.auto_closed).map((s) => `• ${esc(s.name)} — ${T.uaTime(s.started_at)}–${T.uaTime(s.ended_at)}`);
-  const ds = P.dayStats(db, date, now);
-  const pay = ds.rows.map((r) => `• ${esc(r.emp.name)} — ${T.hoursText(r.minutes)} · ${T.money(r.accrued)}`);
+  const rep = P.periodReport(db, date, date, now);
+  const dayRows = rep.rows.filter((r) => r.minutes || r.bonuses || r.fines || r.advances || r.payouts);
+  const pay = dayRows.map((r) => `• ${esc(r.emp.name)} — ${T.hoursText(r.minutes)} · ${T.money(r.accrued)}${r.bonuses ? ` + бонус ${T.money(r.bonuses)}` : ''}${r.fines ? ` − штраф ${T.money(r.fines)}` : ''} = <b>${T.money(r.earned)}</b>${r.advances ? ` · аванс ${T.money(r.advances)}` : ''}${r.payouts ? ` · виплата ${T.money(r.payouts)}` : ''}`);
+  const rev = V.get(db, date);
+  const share = rev && rev.amount > 0 ? ` (${Math.round((rep.total.cost / rev.amount) * 100)} % виручки)` : '';
   const cash = R.onDate(db, date, 'cash'); const photos = R.onDate(db, date, 'photo'); const problems = R.onDate(db, date, 'problem');
   const warn = shifts.filter((s) => s.start_outside || s.end_outside).map((s) => `• ${esc(s.name)} — відмітка поза графіком (${T.uaTime(s.started_at)}${s.ended_at ? '–' + T.uaTime(s.ended_at) : ''})`);
   const unlinked = emps.filter((e) => !e.telegram_id).map((e) => `• ${esc(e.name)} не прив'язаний до Telegram`);
@@ -30,7 +34,10 @@ function dailyReportText(db, date, now = new Date()) {
     `\n<b>Не відмітились:</b>\n${absent.join('\n') || '— усі відмітились'}`,
     `\n<b>Зараз працюють:</b>\n${working.join('\n') || '— ніхто'}`,
     `\n<b>Автоматично закриті зміни (о ${config.autoCloseTime}):</b>\n${auto.join('\n') || '— немає'}`,
-    `\n<b>Нараховано за день:</b> ${T.money(ds.accrued)}${pay.length ? '\n' + pay.join('\n') : ''}`,
+    `\n<b>Виручка:</b> ${rev ? `${T.money(rev.amount)}${rev.author ? ` · внесла(в) ${esc(rev.author)}` : ''}` : '⚠️ не внесено'}`,
+    `\n<b>Нарахування за день:</b>\n${pay.join('\n') || '— немає'}`,
+    `Години: ${T.hoursText(rep.total.minutes)} · за години ${T.money(rep.total.accrued)} · бонуси ${T.money(rep.total.bonuses)} · штрафи ${T.money(rep.total.fines)}`,
+    `<b>Витрати на персонал за день: ${T.money(rep.total.cost)}</b>${share}`,
     `\n<b>Звіти каси:</b> ${cash.length ? cash.map((r) => esc(R.line(r))).join('\n') : '— не отримано'}`,
     `<b>Фото-звіти:</b> ${photos.length}`,
     `<b>Проблеми за день:</b> ${problems.length ? problems.map((r) => esc(R.line(r))).join('\n') : '— немає'}`,
@@ -105,6 +112,7 @@ ${T.uaTime(s.started_at)}–${T.uaTime(s.ended_at)} (${T.uaDate(s.date)}) · ${T
     if (p.time < reportTime()) return false;
     const key = `daily:${p.date}`;
     if (db.prepare('SELECT 1 FROM sent_log WHERE key = ?').get(key)) return false;
+    try { if (V.get(db, p.date)) V.recalc(db, p.date); } catch (e) { console.error('bonus recalc', e); } // хтось міг прийти після внесення виручки
     const text = dailyReportText(db, p.date, when);
     const results = [await notify.toGroup(text), ...(await notify.toAdmins(text))];
     if (results.some((r) => r.ok)) db.prepare('INSERT OR IGNORE INTO sent_log (key) VALUES (?)').run(key);

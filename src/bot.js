@@ -10,13 +10,15 @@ const S = require('./shifts');
 const P = require('./payroll');
 const R = require('./reports');
 const H = require('./help');
+const V = require('./revenue');
 const { esc } = require('./notify');
 
 const B = {
   stats: '📊 Моя статистика', salary: '💰 Моя зарплата',
   cash: '💵 Звіт каси', photo: '📷 Фото-звіт', problem: '⚠️ Проблема', help: '🆘 Допомога',
-  panel: '👑 Панель', working: '🟢 Хто працює', employees: '👥 Працівники', history: '📅 Історія змін',
-  payroll: '💰 Зарплата', advance: '➕ Аванс', payout: '💸 Виплата', fixShift: '📝 Виправити зміну',
+  panel: '👑 Кабінет', panelOld: '👑 Панель', working: '🟢 Хто працює', employees: '👥 Працівники', history: '📅 Історія змін', shifts: '📅 Зміни',
+  payroll: '💰 Зарплата', advance: '➕ Аванс', payout: '💸 Виплата', fine: '⛔ Штраф', bonus: '🎁 Бонус',
+  ops: '📜 Операції', revenue: '📈 Виручка', fixShift: '📝 Виправити зміну',
   reports: '📁 Звіти', monthly: '📊 Місячний звіт', alarm: '🚨 ТЕРМІНОВО', settings: '⚙️ Налаштування',
   menu: '⬅️ Меню', cancel: '❌ Скасувати', skip: '➡️ Пропустити', done: '✅ Готово', noText: '➡️ Без тексту',
 };
@@ -32,13 +34,14 @@ function employeeKb(e) {
 function adminKb(e) {
   return new Keyboard()
     .text(came(e)).text(left(e)).row()
-    .text(B.panel).text(B.working).row()
-    .text(B.employees).text(B.history).row()
-    .text(B.payroll).text(B.advance).text(B.payout).row()
-    .text(B.fixShift).text(B.reports).row()
-    .text(B.cash).text(B.photo).row()
-    .text(B.problem).text(B.help).row()
-    .text(B.monthly).text(B.alarm).text(B.settings).resized().persistent();
+    .text(B.panel).text(B.revenue).row()
+    .text(B.payroll).text(B.ops).row()
+    .text(B.advance).text(B.payout).row()
+    .text(B.fine).text(B.bonus).row()
+    .text(B.employees).text(B.shifts).row()
+    .text(B.reports).text(B.monthly).row()
+    .text(B.cash).text(B.problem).row()
+    .text(B.help).text(B.alarm).text(B.settings).resized().persistent();
 }
 const menuKb = (e) => (E.isAdmin(e) ? adminKb(e) : employeeKb(e));
 const cancelKb = () => new Keyboard().text(B.cancel).resized();
@@ -47,7 +50,9 @@ const doneKb = () => new Keyboard().text(B.done).text(B.cancel).resized();
 
 const money = T.money;
 const chunk = (text, n = 3800) => { const out = []; let cur = ''; for (const line of text.split('\n')) { if ((cur + line).length > n) { out.push(cur); cur = ''; } cur += (cur ? '\n' : '') + line; } if (cur) out.push(cur); return out; };
-const CAT_BTN = { cash: B.cash, photo: B.photo, problem: B.problem };
+const LED_BTN = { [B.advance]: 'advance', [B.payout]: 'payout', [B.fine]: 'fine', [B.bonus]: 'bonus' };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const num = (text) => Number(String(text).replace(/\s/g, '').replace(',', '.'));
 
 function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
   const bot = new Bot(token, botInfo ? { botInfo } : undefined);
@@ -121,9 +126,9 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
   });
 
   function helpText(e) {
-    const base = `<b>Як користуватись</b>\n${came(e)} — відмітити прихід. ${left(e)} — закрити зміну; зарплата рахується до хвилини. Якщо забули — бот закриє зміну сам о ${config.autoCloseTime}.\n${B.stats} — ваші години за місяць.\n${B.salary} — нараховано, аванси, виплати, залишок.\n${B.cash} — сфотографуйте касу / звіт і надішліть. ${B.photo} — будь-який фото-звіт для власника.\n${B.problem} — щось зламалось або сталось: опис + фото/відео, власник отримує одразу.\n${B.help} — інструкції по Level Nine та Instasport.`;
+    const base = `<b>Як користуватись</b>\n${came(e)} — відмітити прихід. ${left(e)} — закрити зміну; зарплата рахується до хвилини. Якщо забули — бот закриє зміну сам о ${config.autoCloseTime}.\n${B.stats} — ваші години за місяць.\n${B.salary} — години, бонуси, штрафи, аванси, виплати, залишок: за день, тиждень і місяць.\n${B.cash} — сфотографуйте касу / звіт, надішліть і вкажіть денну виручку. ${B.photo} — будь-який фото-звіт для власника.\n${B.problem} — щось зламалось або сталось: опис + фото/відео, власник отримує одразу.\n${B.help} — інструкції по Level Nine та Instasport.`;
     if (!E.isAdmin(e)) return base;
-    return base + `\n\n<b>Адміністратор</b>\n${B.panel} — усе на одному екрані: хто працює, години, зарплата, звіти, проблеми.\n${B.employees} — ставки, прив'язка Telegram.\n${B.payroll} — по працівнику; ${B.advance} · ${B.payout} — з підтвердженням.\n${B.fixShift} — змінити час, закрити, видалити або додати зміну.\n${B.reports} — звіти каси, фото-звіти, проблеми.\n${B.monthly} — підсумки місяця, Excel.\n${B.alarm} — негайне повідомлення власнику та в адмін-групу.\n${B.help} → ➕ додати інструкцію (текст + фото).`;
+    return base + `\n\n<b>Керівник</b>\n${B.panel} — усі працівники: години, нараховано, бонуси, штрафи, аванси, витрати на персонал — за день, тиждень, місяць.\n${B.revenue} — внести денну виручку, історія за день / тиждень / місяць, умови бонусів.\n${B.payroll} — по працівнику. ${B.ops} — усі штрафи, аванси, виплати й бонуси; власник може виправити або видалити запис.\n${B.advance} · ${B.payout} · ${B.fine} · ${B.bonus} — кому → сума → коментар → підтвердити.\n${B.employees} — ставки, прив'язка Telegram. ${B.shifts} — хто працює, історія, виправити зміну.\n${B.reports} — звіти каси, фото-звіти, проблеми. ${B.monthly} — підсумки місяця, Excel.\n${B.alarm} — негайне повідомлення власнику та в адмін-групу.\n${B.help} → ➕ додати інструкцію (текст + фото).`;
   }
 
   async function notLinked(ctx) {
@@ -170,7 +175,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         const emp = E.byId(db, +b); if (!emp) return;
         f.data.emp = emp; f.step = 'amount';
         await dropButtons(ctx);
-        await say(ctx, `${f.type === 'advance' ? 'Аванс' : 'Виплата'} для <b>${esc(emp.name)}</b>.\nВведіть суму в гривнях (ціле число):`, cancelKb());
+        await say(ctx, `${cap(P.TYPES[f.type].label)} для <b>${esc(emp.name)}</b>.\nВведіть суму в гривнях (ціле число):`, cancelKb());
         return;
       }
       if (a === 'ok') {
@@ -179,10 +184,15 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         await dropButtons(ctx);
         const r = P.addLedger(db, { emp_id: f.data.emp.id, type: f.type, amount: f.data.amount, comment: f.data.comment, admin_id: ctx.emp.id, idem_key: `led:${uid}:${b}` });
         if (!r.ok) return menu(ctx, `❌ ${r.reason}`);
-        const label = f.type === 'advance' ? 'Аванс' : 'Виплату';
+        const ty = P.TYPES[f.type];
         const s = P.summary(db, f.data.emp, T.parts().month);
-        await menu(ctx, `✅ ${label} <b>${money(f.data.amount)}</b> для <b>${esc(f.data.emp.name)}</b> записано.${f.data.comment ? `\nКоментар: ${esc(f.data.comment)}` : ''}\nЗалишок до виплати: <b>${money(s.balance)}</b>`);
-        await notify.event(`${f.type === 'advance' ? '➕ Аванс' : '💸 Виплата'} ${money(f.data.amount)} — ${esc(f.data.emp.name)}${f.data.comment ? ` (${esc(f.data.comment)})` : ''}\nДодав(ла): ${esc(ctx.emp.name)}`, { actorTgId: uid });
+        await menu(ctx, `✅ ${ty.acc} <b>${money(f.data.amount)}</b> для <b>${esc(f.data.emp.name)}</b> записано.${f.data.comment ? `\nКоментар: ${esc(f.data.comment)}` : ''}\nЗалишок до виплати: <b>${money(s.balance)}</b>`);
+        await notify.event(`${ty.icon} ${cap(ty.label)} ${money(f.data.amount)} — ${esc(f.data.emp.name)}${f.data.comment ? ` (${esc(f.data.comment)})` : ''}\nДодав(ла): ${esc(ctx.emp.name)}`, { actorTgId: uid });
+        // працівник одразу дізнається про штраф або бонус
+        const tg = f.data.emp.telegram_id;
+        if (tg && tg !== uid && (f.type === 'fine' || f.type === 'bonus')) {
+          await notify.send(tg, `${ty.icon} Вам нараховано ${ty.label}: <b>${money(f.data.amount)}</b>${f.data.comment ? `\n${f.type === 'fine' ? 'Причина' : 'Коментар'}: ${esc(f.data.comment)}` : ''}`);
+        }
         return;
       }
       if (a === 'no') { clearFlow(uid); await dropButtons(ctx); await menu(ctx, 'Скасовано.'); return; }
@@ -260,6 +270,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         const r = S.edit(db, +b, { ended_at: T.iso(now()), note: 'закрито адміністратором' }, ctx.emp.id);
         await dropButtons(ctx);
         if (!r.ok) return say(ctx, `❌ ${r.reason}`);
+        rebonus(r.shift.date);
         await say(ctx, `✅ Зміну закрито: ${esc(S.line(r.shift))}`);
         await notify.event(`📝 ${esc(ctx.emp.name)} закрив(ла) зміну ${esc(r.shift.name)}: ${esc(S.line(r.shift))}`, { actorTgId: uid });
         return;
@@ -273,6 +284,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         const r = S.remove(db, +b, ctx.emp.id);
         await dropButtons(ctx);
         if (!r.ok) return say(ctx, `❌ ${r.reason}`);
+        rebonus(r.shift.date);
         await say(ctx, `🗑 Зміну видалено: ${esc(r.shift.name)} ${esc(S.line(r.shift))}`);
         await notify.event(`📝 ${esc(ctx.emp.name)} видалив(ла) зміну ${esc(r.shift.name)}: ${esc(S.line(r.shift))}`, { actorTgId: uid });
         return;
@@ -346,7 +358,67 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (k === 'sal') {
       if (!admin) return;
       if (a === 'e') return showSalary(ctx, +b, c || T.parts().month);
-      if (a === 'h') { const emp = E.byId(db, +b); if (!emp) return; const rows = P.history(db, emp.id, 30); await say(ctx, `<b>${esc(emp.name)} — історія операцій</b>\n${rows.map((l) => '• ' + esc(P.ledgerLine(l))).join('\n') || '— операцій ще немає'}`); return; }
+      if (a === 'h') return showOps(ctx, { empId: +b });
+    }
+    // --- мої операції (працівник бачить лише свої) ---
+    if (k === 'my') {
+      if (a === 'ops') {
+        const rows = P.ops(db, { empId: ctx.emp.id, limit: 30 });
+        await say(ctx, `<b>Мої операції</b>\n${rows.map((l) => esc(P.ledgerLine(l))).join('\n') || '— операцій ще немає'}`);
+      }
+      return;
+    }
+    // --- операції: штрафи, аванси, виплати, бонуси ---
+    if (k === 'op') {
+      if (!admin) return;
+      if (a === 'l') return showOps(ctx, { type: b === 'all' ? null : b, empId: +c || null });
+      const owner = E.isOwner(ctx.emp);
+      const op = P.getLedger(db, +b);
+      if (!op || op.deleted_at) { await ctx.answerCallbackQuery({ text: 'Запис не знайдено' }); return 'answered'; }
+      if (a === 'v') return showOp(ctx, op);
+      if (!owner) { await ctx.answerCallbackQuery({ text: 'Виправляти записи може лише власник' }); return 'answered'; }
+      if (a === 'a') { setFlow(uid, { name: 'opamount', data: { id: op.id } }); await say(ctx, `Нова сума для запису #${op.id} (зараз ${money(op.amount)}):`, cancelKb()); return; }
+      if (a === 'c') { setFlow(uid, { name: 'opcomment', data: { id: op.id } }); await say(ctx, `Новий коментар для запису #${op.id}${op.comment ? ` (зараз: ${esc(op.comment)})` : ''}:`, cancelKb()); return; }
+      if (a === 'd') { await say(ctx, `Видалити запис?\n${esc(P.ledgerLine(op, { withName: true }))}\nВін перестане враховуватись у зарплаті.`, new InlineKeyboard().text('🗑 Так, видалити', `op:dok:${op.id}`).text('❌ Ні', 'fx:cancel')); return; }
+      if (a === 'dok') {
+        const r = P.removeLedger(db, op.id, ctx.emp.id);
+        await dropButtons(ctx);
+        if (!r.ok) return say(ctx, `❌ ${r.reason}`);
+        await say(ctx, `🗑 Видалено: ${esc(P.ledgerLine(op, { withName: true }))}\nЗалишок ${esc(op.emp_name)}: <b>${money(P.balanceOf(db, E.byId(db, op.emp_id)).balance)}</b>`);
+        await notify.event(`🗑 ${esc(ctx.emp.name)} видалив(ла) запис: ${esc(P.ledgerLine(op, { withName: true }))}`, { actorTgId: uid });
+        return;
+      }
+      return;
+    }
+    // --- виручка та умови бонусів ---
+    if (k === 'rev') {
+      if (!admin) return;
+      if (a === 'm') return showRevenue(ctx, b || T.parts().month);
+      if (a === 'set') { const date = b === 'today' || !b ? T.parts().date : b; setFlow(uid, { name: 'revset', data: { date } }); const cur = V.get(db, date); await say(ctx, `Виручка за <b>${T.uaDate(date)}</b>${cur ? ` (зараз ${money(cur.amount)})` : ''}.\nВведіть суму в гривнях (ціле число):`, cancelKb()); return; }
+      if (a === 'date') { setFlow(uid, { name: 'revdate' }); await say(ctx, 'За яку дату? Формат ДД.ММ.РРРР:', cancelKb()); return; }
+      if (a === 'rules') return showRules(ctx);
+      return;
+    }
+    if (k === 'br') {
+      if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Умови бонусів змінює лише власник' }); return 'answered'; }
+      const r = V.rules(db);
+      if (a === 'add') { setFlow(uid, { name: 'ruleadd', step: 'from', data: {} }); await say(ctx, 'Від якої денної виручки діє бонус? Сума в гривнях, наприклад 10000:', cancelKb()); return; }
+      if (a === 'unit') {
+        if (!f || f.name !== 'ruleadd' || f.step !== 'unit') return;
+        f.data.unit = b === 'pct' ? 'pct' : 'uah'; f.step = 'value'; await dropButtons(ctx);
+        await say(ctx, f.data.unit === 'pct' ? 'Який відсоток від денної виручки? Наприклад 2 або 1,5:' : 'Сума бонусу в гривнях, наприклад 200:', cancelKb());
+        return;
+      }
+      if (a === 'del') { r.tiers.splice(+b, 1); V.setRules(db, r, ctx.emp.id); await dropButtons(ctx); return showRules(ctx); }
+      if (a === 'split') { r.split = r.split === 'shared' ? 'each' : 'shared'; V.setRules(db, r, ctx.emp.id); await dropButtons(ctx); return showRules(ctx); }
+      return;
+    }
+    if (k === 'cab') { if (!admin) return; return showCabinet(ctx, a); }
+    if (k === 'sh') {
+      if (!admin) return;
+      if (a === 'w') return showWorking(ctx);
+      if (a === 'fix') return showFixPick(ctx);
+      return;
     }
     if (k === 'hs') {
       if (!admin) return;
@@ -359,7 +431,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       if (a === 'x') {
         const { monthXlsx } = require('./export');
         const fx = monthXlsx(db, b, T.parts().month);
-        await ctx.replyWithDocument(new InputFile(fx.buffer, fx.name), { caption: `📥 Звіт за ${T.uaMonth(b)}: підсумок, зміни з годинами, аванси й виплати, звіти` });
+        await ctx.replyWithDocument(new InputFile(fx.buffer, fx.name), { caption: `📥 Звіт за ${T.uaMonth(b)}: підсумок, зміни з годинами, усі операції, виручка, звіти` });
         return;
       }
       return showMonthly(ctx, a);
@@ -411,62 +483,164 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     const kb = new InlineKeyboard();
     if (emp.telegram_id) kb.text('🔓 Відв\'язати Telegram', `em:unlink:${emp.id}`).row();
     else kb.text('🔗 Код прив\'язки', `em:code:${emp.id}`).text('✏️ Ввести Telegram ID', `em:tg:${emp.id}`).row();
-    if (emp.pay_type !== 'none') kb.text('💵 Змінити ставку', `em:rate:${emp.id}`).row();
+    if (emp.pay_type !== 'none') kb.text('💵 Змінити ставку', `em:rate:${emp.id}`).text('💰 Зарплата', `sal:e:${emp.id}:${p}`).row().text('⛔ Штрафи', `op:l:fine:${emp.id}`).text('📜 Усі операції', `op:l:all:${emp.id}`).row();
     if (emp.role !== 'owner') kb.text(emp.role === 'admin' ? '👤 Зняти адміна' : '👑 Зробити адміном', `em:adm:${emp.id}`).text(emp.active ? '🚫 Деактивувати' : '✅ Активувати', `em:act:${emp.id}`);
     const lines = [
       `<b>${esc(emp.name)}</b> — ${E.roleText(emp)}${emp.active ? '' : ' · неактивний'}`,
       `Оплата: ${E.payText(emp)}`,
       `Telegram: ${emp.telegram_id ? `прив'язано (ID ${emp.telegram_id})` : '❌ не прив\'язано'}`,
     ];
-    if (emp.pay_type !== 'none') lines.push(`${T.uaMonth(p)}: ${s.hours ? `${s.hours} · ` : s.days != null ? `${s.days} дн · ` : ''}нараховано ${money(s.accrued)}, аванси ${money(s.advances)}, виплати ${money(s.payouts)}`, `Залишок до виплати: <b>${money(s.balance)}</b>`);
+    if (emp.pay_type !== 'none') lines.push(`${T.uaMonth(p)}: ${s.hours ? `${s.hours} · ` : s.days != null ? `${s.days} дн · ` : ''}за години ${money(s.accrued)}, бонуси ${money(s.bonuses)}, штрафи ${money(s.fines)}, аванси ${money(s.advances)}, виплати ${money(s.payouts)}`, `Залишок до виплати: <b>${money(s.balance)}</b>`);
     await say(ctx, lines.join('\n'), kb);
+  }
+  /** «5 год 00 хв · 500 грн + бонус 200 грн − штраф 100 грн = 600 грн» */
+  function periodLine(pr) {
+    const extra = (pr.bonuses ? ` + бонус ${money(pr.bonuses)}` : '') + (pr.fines ? ` − штраф ${money(pr.fines)}` : '');
+    return `${pr.hours} · ${money(pr.accrued)}${extra}${extra ? ` = <b>${money(pr.earned)}</b>` : ''}`;
   }
   async function showSalary(ctx, id, month) {
     const emp = E.byId(db, id); if (!emp) return;
     const s = P.summary(db, emp, month, T.parts().month);
-    const kb = new InlineKeyboard().text('◀️', `sal:e:${id}:${T.addMonths(month, -1)}`).text('▶️', `sal:e:${id}:${T.addMonths(month, 1)}`).row().text('📅 Історія операцій', `sal:h:${id}`);
+    const kb = new InlineKeyboard().text('◀️', `sal:e:${id}:${T.addMonths(month, -1)}`).text('▶️', `sal:e:${id}:${T.addMonths(month, 1)}`).row().text('📜 Операції', `op:l:all:${id}`).text('⛔ Штрафи', `op:l:fine:${id}`);
     await say(ctx, salaryText(emp, s), kb);
   }
   function salaryText(emp, s) {
+    const p = T.parts(); const n = now();
+    const cur = s.month === p.month;
+    const wk = T.weekRange(p.date);
     return [
       `<b>${esc(emp.name)}</b> — ${T.uaMonth(s.month)}`,
       `Оплата: ${E.payText(emp)}`,
+      cur ? `\nСьогодні: ${periodLine(P.period(db, emp, p.date, p.date, n))}` : null,
+      cur ? `Цей тиждень (${T.uaDay(wk[0])}–${T.uaDay(wk[1])}): ${periodLine(P.period(db, emp, wk[0], wk[1], n))}` : null,
+      `\n<b>За місяць</b>`,
       s.hours ? `Відпрацьовано: <b>${s.hours}</b>` : null,
       s.days != null ? `Робочих днів: <b>${s.days}</b>` : null,
-      `Нараховано за місяць: <b>${money(s.accrued)}</b>`,
+      `За години: ${money(s.accrued)}`,
+      `Бонуси: +${money(s.bonuses)}`,
+      `Штрафи: −${money(s.fines)}`,
+      `Нараховано за місяць: <b>${money(s.earned)}</b>`,
       `Аванси за місяць: ${money(s.advances)}`,
       `Виплати за місяць: ${money(s.payouts)}`,
-      `\nУсього нараховано: ${money(s.totalAccrued)} · усього виплачено: ${money(s.totalPaid)}`,
+      `\nУсього нараховано: ${money(s.totalEarned)} · усього видано: ${money(s.totalPaid)}`,
       `<b>Залишок до виплати: ${money(s.balance)}</b>`,
     ].filter(Boolean).join('\n');
   }
   async function showMonthly(ctx, month) {
+    const [from, to] = T.monthRange(month);
     const rep = P.monthlyReport(db, month, T.parts().month);
     const lines = [`📊 <b>Місячний звіт — ${T.uaMonth(month)}</b>`];
-    for (const r of rep.rows) lines.push(`\n<b>${esc(r.emp.name)}</b> (${E.payText(r.emp)})${r.hours ? ` · ${r.hours}` : r.days != null ? ` · ${r.days} дн` : ''}\n  нараховано ${money(r.accrued)} · аванси ${money(r.advances)} · виплати ${money(r.payouts)}\n  залишок: <b>${money(r.balance)}</b>`);
-    lines.push(`\n<b>Разом:</b> ${T.hoursText(rep.total.minutes)} · нараховано ${money(rep.total.accrued)} · аванси ${money(rep.total.advances)} · виплати ${money(rep.total.payouts)} · залишок ${money(rep.total.balance)}`);
-    lines.push(`Звітів каси: ${R.between(db, `${month}-01`, `${month}-31`, 'cash').length} · фото-звітів: ${R.between(db, `${month}-01`, `${month}-31`, 'photo').length} · проблем: ${R.between(db, `${month}-01`, `${month}-31`, 'problem').length}`);
+    for (const r of rep.rows) lines.push(`\n<b>${esc(r.emp.name)}</b> (${E.payText(r.emp)})${r.emp.active ? '' : ' · неактивний'}${r.hours ? ` · ${r.hours}` : r.days != null ? ` · ${r.days} дн` : ''}\n  за години ${money(r.accrued)} · бонуси ${money(r.bonuses)} · штрафи ${money(r.fines)} · нараховано <b>${money(r.earned)}</b>\n  аванси ${money(r.advances)} · виплати ${money(r.payouts)} · залишок: <b>${money(r.balance)}</b>`);
+    lines.push(`\n<b>Разом:</b> ${T.hoursText(rep.total.minutes)} · за години ${money(rep.total.accrued)} · бонуси ${money(rep.total.bonuses)} · штрафи ${money(rep.total.fines)} · аванси ${money(rep.total.advances)} · виплати ${money(rep.total.payouts)} · залишок ${money(rep.total.balance)}`);
+    const revTotal = V.sum(db, from, to);
+    lines.push(`<b>Витрати на персонал: ${money(rep.total.cost)}</b>${revTotal > 0 ? ` · виручка ${money(revTotal)} (${Math.round((rep.total.cost / revTotal) * 100)} %)` : ''}`);
+    lines.push(`Звітів каси: ${R.between(db, from, to, 'cash').length} · фото-звітів: ${R.between(db, from, to, 'photo').length} · проблем: ${R.between(db, from, to, 'problem').length}`);
     const kb = new InlineKeyboard().text('◀️', `mr:${T.addMonths(month, -1)}`).text('📥 Excel', `mr:x:${month}`).text('▶️', `mr:${T.addMonths(month, 1)}`);
     await say(ctx, lines.join('\n'), kb);
   }
-  async function showPanel(ctx) {
+  /** Кабінет керівника: усі працівники за день / тиждень / місяць + витрати на персонал. */
+  async function showCabinet(ctx, per = 'month') {
     const p = T.parts(); const n = now();
+    const range = per === 'day' ? [p.date, p.date] : per === 'week' ? T.weekRange(p.date) : T.monthRange(p.month);
+    const title = per === 'day' ? `сьогодні, ${T.uaDate(p.date)}` : per === 'week' ? `тиждень ${T.uaDay(range[0])}–${T.uaDay(range[1])}` : T.uaMonth(p.month);
     const working = S.working(db).map((s) => { const e = E.byId(db, s.emp_id); const min = P.shiftMinutes(s, n); return `• ${esc(s.name)} — з ${T.uaTime(s.started_at)} · ${T.hoursText(min)}${e.pay_type === 'hourly' ? ` · ${money(P.payFor(e, min))}` : ''}`; });
-    const ds = P.dayStats(db, p.date, n);
-    const today = ds.rows.map((r) => `• ${esc(r.emp.name)} — ${T.hoursText(r.minutes)} · ${money(r.accrued)}`);
-    const rep = P.monthlyReport(db, p.month, p.month, n);
-    const monthRows = rep.rows.map((r) => `• ${esc(r.emp.name)} — ${r.hours || (r.days != null ? r.days + ' дн' : '')} · нараховано ${money(r.accrued)} · аванси ${money(r.advances)} · виплати ${money(r.payouts)} · <b>залишок ${money(r.balance)}</b>`);
+    const rep = P.periodReport(db, range[0], range[1], n);
+    const rows = rep.rows.map((r) => `\n<b>${esc(r.emp.name)}</b>${r.emp.active ? '' : ' (неактивний)'} — ${r.hours}\n  за години ${money(r.accrued)} · бонуси ${money(r.bonuses)} · штрафи ${money(r.fines)} · <b>нараховано ${money(r.earned)}</b>\n  аванси ${money(r.advances)} · виплати ${money(r.payouts)} · до виплати <b>${money(r.balance)}</b>`);
+    const revTotal = V.sum(db, range[0], range[1]);
     const cash = R.onDate(db, p.date, 'cash'); const photos = R.onDate(db, p.date, 'photo'); const problems = R.openProblems(db);
     const lines = [
-      `👑 <b>Панель власника</b> · ${T.uaDate(p.date)} ${p.time}`,
+      `👑 <b>Кабінет керівника</b> · ${title}`,
       `\n<b>Зараз працюють:</b>\n${working.join('\n') || '— ніхто'}`,
-      `\n<b>Сьогодні:</b>\n${today.join('\n') || '— ще нікого не було'}\nРазом за день: ${money(ds.accrued)}`,
-      `\n<b>${T.uaMonth(p.month)}:</b>\n${monthRows.join('\n') || '— немає працівників із зарплатою'}\nРазом: ${T.hoursText(rep.total.minutes)} · нараховано ${money(rep.total.accrued)} · до виплати ${money(rep.total.balance)}`,
+      `\n<b>Працівники:</b>${rows.join('') || '\n— немає працівників із зарплатою'}`,
+      `\n<b>Разом:</b> ${T.hoursText(rep.total.minutes)} · за години ${money(rep.total.accrued)} · бонуси ${money(rep.total.bonuses)} · штрафи ${money(rep.total.fines)} · аванси ${money(rep.total.advances)} · виплати ${money(rep.total.payouts)}`,
+      `<b>Витрати на персонал: ${money(rep.total.cost)}</b>`,
+      `Виручка за період: ${revTotal > 0 ? `${money(revTotal)} · персонал ${Math.round((rep.total.cost / revTotal) * 100)} % виручки` : 'не внесено'}`,
+      `Усього до виплати зараз: <b>${money(rep.total.balance)}</b>`,
       `\n<b>Звіти сьогодні:</b> каса ${cash.length} · фото ${photos.length}`,
       `<b>Відкриті проблеми:</b> ${problems.length}${problems.length ? '\n' + problems.slice(0, 5).map((r) => '• ' + esc(R.line(r))).join('\n') : ''}`,
     ];
-    const kb = new InlineKeyboard().text('📁 Звіти за сьогодні', 'rv:today:all').text('⚠️ Проблеми', 'rv:problems').row().text('📊 Місячний звіт', `mr:${p.month}`).text('📅 Історія змін', 'hs:all');
+    const mark = (k, label) => (k === per ? `• ${label} •` : label);
+    const kb = new InlineKeyboard().text(mark('day', 'Сьогодні'), 'cab:day').text(mark('week', 'Тиждень'), 'cab:week').text(mark('month', 'Місяць'), 'cab:month').row()
+      .text('📈 Виручка', `rev:m:${p.month}`).text('📜 Операції', 'op:l:all:0').row()
+      .text('📁 Звіти за сьогодні', 'rv:today:all').text('⚠️ Проблеми', 'rv:problems').row()
+      .text('📊 Місячний звіт', `mr:${p.month}`).text('📅 Історія змін', 'hs:all');
     await say(ctx, lines.join('\n'), kb);
+  }
+  /** Історія операцій. Власник може відкрити запис і виправити його. */
+  async function showOps(ctx, { type = null, empId = null } = {}) {
+    const emp = empId ? E.byId(db, empId) : null;
+    const rows = P.ops(db, { empId, type, limit: 20 });
+    const head = `📜 <b>${type ? `${cap(P.TYPES[type].label)}: історія` : 'Операції'}</b>${emp ? ` — ${esc(emp.name)}` : ' — усі працівники'}`;
+    const total = rows.reduce((a, l) => a + l.amount, 0);
+    const kb = new InlineKeyboard();
+    const e = empId || 0;
+    kb.text(type ? 'Усі' : '• Усі •', `op:l:all:${e}`);
+    for (const [k, ty] of Object.entries(P.TYPES)) kb.text(k === type ? `• ${ty.icon} •` : ty.icon, `op:l:${k}:${e}`);
+    kb.row();
+    if (E.isOwner(ctx.emp)) for (const l of rows.slice(0, 10)) kb.text(`✏️ ${T.uaDay(l.ref_date)} ${emp ? '' : l.emp_name + ' '}${P.TYPES[l.type].label} ${l.amount}`.slice(0, 60), `op:v:${l.id}`).row();
+    if (empId) kb.text('👥 Усі працівники', `op:l:${type || 'all'}:0`);
+    await say(ctx, `${head}\n${rows.map((l) => esc(P.ledgerLine(l, { withName: !emp }))).join('\n') || '— записів ще немає'}${type && rows.length ? `\n\nРазом у списку: <b>${money(total)}</b>` : ''}${E.isOwner(ctx.emp) && rows.length ? '\n\nЩоб виправити запис — натисніть його кнопку нижче.' : ''}`, kb);
+  }
+  async function showOp(ctx, op) {
+    const kb = new InlineKeyboard();
+    if (E.isOwner(ctx.emp)) kb.text('✏️ Сума', `op:a:${op.id}`).text('💬 Коментар', `op:c:${op.id}`).text('🗑 Видалити', `op:d:${op.id}`).row();
+    kb.text('⬅️ До списку', `op:l:all:${op.emp_id}`);
+    await say(ctx, `<b>Запис #${op.id}</b>\n${esc(P.ledgerLine(op, { withName: true }))}\n${op.auto ? 'Нараховано автоматично з виручки' : `Додав(ла): ${esc(op.admin_name || '—')}`} · ${T.uaDateTime(op.created_at)}`, kb);
+  }
+  /** Виручка: день / тиждень / місяць + список по днях. */
+  async function showRevenue(ctx, month) {
+    const p = T.parts(); const [from, to] = T.monthRange(month); const wk = T.weekRange(p.date);
+    const today = V.get(db, p.date);
+    const days = V.between(db, from, to);
+    const total = days.reduce((a, r) => a + r.amount, 0);
+    const bonuses = P.ops(db, { type: 'bonus', from, to, limit: 5000 }).reduce((a, l) => a + l.amount, 0);
+    const lines = [
+      '📈 <b>Виручка</b>',
+      `Сьогодні (${T.uaDay(p.date)}): ${today ? `<b>${money(today.amount)}</b>` : '⚠️ не внесено'}`,
+      `Цей тиждень (${T.uaDay(wk[0])}–${T.uaDay(wk[1])}): <b>${money(V.sum(db, wk[0], wk[1]))}</b>`,
+      `\n<b>${cap(T.uaMonth(month))}: ${money(total)}</b>${days.length ? ` · днів ${days.length} · у середньому ${money(Math.round(total / days.length))}` : ''}`,
+      `Бонуси працівникам за місяць: ${money(bonuses)}`,
+      days.length ? `\n${days.map((r) => { const b = V.bonusOn(db, r.date); return `• ${T.uaDay(r.date)} ${T.WDS[T.weekdayOf(r.date)]} — ${money(r.amount)}${b ? ` · бонуси ${money(b)}` : ''}`; }).join('\n')}` : '\nЗа цей місяць виручку ще не вносили.',
+    ];
+    const kb = new InlineKeyboard().text(today ? '✏️ Змінити за сьогодні' : '➕ Внести за сьогодні', 'rev:set:today').text('📅 Інша дата', 'rev:date').row()
+      .text('◀️', `rev:m:${T.addMonths(month, -1)}`).text('▶️', `rev:m:${T.addMonths(month, 1)}`).row()
+      .text('🎁 Умови бонусів', 'rev:rules');
+    await say(ctx, lines.join('\n'), kb);
+  }
+  async function showRules(ctx) {
+    const r = V.rules(db);
+    const kb = new InlineKeyboard();
+    if (E.isOwner(ctx.emp)) {
+      kb.text('➕ Додати умову', 'br:add').row();
+      r.tiers.forEach((t, i) => kb.text(`🗑 ${i + 1}. ${V.tierText(t)}`.slice(0, 60), `br:del:${i}`).row());
+      kb.text(r.split === 'shared' ? '🔁 Зараз: ділиться порівну → зробити «кожному»' : '🔁 Зараз: кожному → зробити «ділиться порівну»', 'br:split');
+    }
+    await say(ctx, `🎁 <b>Умови бонусів від денної виручки</b>\n${esc(V.rulesText(r))}\n\nПрацює найвища умова, якої досягла виручка дня. Бонус отримують ті, хто мав зміну цього дня; він нараховується автоматично, щойно внесено виручку.\nЗміна умов не перераховує минулі дні — щоб перерахувати день, внесіть його виручку ще раз.`, kb);
+  }
+  /** Відповідь після внесення виручки + повідомлення власнику. */
+  async function revenueSaved(ctx, date, res) {
+    const b = res.bonus; const rev = V.get(db, date);
+    const was = res.prev != null && res.prev !== rev.amount ? ` (було ${money(res.prev)})` : '';
+    const all = P.ops(db, { type: 'bonus', from: date, to: date, limit: 100 }).sort((x, y) => x.emp_id - y.emp_id);
+    const bonusText = all.length ? all.map((l) => `• ${esc(l.emp_name)} — ${money(l.amount)}`).join('\n')
+      : !V.rules(db).tiers.length ? 'умови бонусів ще не задані' : !(b.workers || []).length ? 'ніхто не мав зміни цього дня' : 'виручка не досягла жодної умови';
+    if (ctx.isAdmin) await menu(ctx, `✅ Виручка за <b>${T.uaDate(date)}</b>: <b>${money(rev.amount)}</b>${was}\n\n<b>Бонуси за день:</b>\n${bonusText}`);
+    else {
+      const mine = all.filter((l) => l.emp_id === ctx.emp.id).reduce((a, l) => a + l.amount, 0);
+      await menu(ctx, `✅ Виручку за ${T.uaDate(date)} записано: <b>${money(rev.amount)}</b>${was}.${mine ? `\n🎁 Ваш бонус за день: <b>${money(mine)}</b>` : ''}`);
+    }
+    await notify.event(`📈 Виручка за ${T.uaDate(date)}: <b>${money(rev.amount)}</b>${was} · ${esc(ctx.emp.name)}\nБонуси: ${all.length ? '\n' + bonusText : bonusText}`, { actorTgId: ctx.from.id });
+  }
+  /** Перерахувати авто-бонуси днів, у яких змінився склад змін. */
+  function rebonus(...dates) { for (const d of new Set(dates.filter(Boolean))) { try { if (V.get(db, d)) V.recalc(db, d); } catch (e) { console.error('rebonus', d, e); } } }
+  async function showWorking(ctx) {
+    const rows = S.working(db);
+    return menu(ctx, `<b>Зараз працюють</b>\n${rows.map((s) => { const emp = E.byId(db, s.emp_id); const min = P.shiftMinutes(s, now()); return `• ${esc(s.name)} — з ${T.uaTime(s.started_at)} · ${T.hoursText(min)}${emp.pay_type === 'hourly' ? ` · ${money(P.payFor(emp, min))}` : ''}`; }).join('\n') || '— ніхто'}`);
+  }
+  async function showFixPick(ctx) {
+    const kb = new InlineKeyboard();
+    for (const emp of E.list(db)) kb.text(emp.name, `fx:emp:${emp.id}`).row();
+    return say(ctx, '<b>Виправити зміну</b> — чию?', kb);
   }
   async function listReports(ctx, rows, title) {
     if (!rows.length) return say(ctx, `${esc(title)}: нічого немає.`);
@@ -551,7 +725,14 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (emp.pay_type === 'none') return menu(ctx, 'Для вашого акаунта зарплата не ведеться.');
     const s = P.summary(db, emp, T.parts().month);
     const hist = P.history(db, emp.id, 5);
-    await menu(ctx, salaryText(emp, s) + (hist.length ? `\n\n<b>Останні операції</b>\n${hist.map((l) => '• ' + esc(P.ledgerLine(l))).join('\n')}` : ''));
+    await menu(ctx, salaryText(emp, s));
+    await say(ctx, hist.length ? `<b>Останні операції</b>\n${hist.map((l) => esc(P.ledgerLine(l))).join('\n')}` : 'Операцій (бонусів, штрафів, авансів, виплат) ще немає.', new InlineKeyboard().text('📜 Усі мої операції', 'my:ops'));
+  }
+  /** Після звіту каси бот питає денну виручку. */
+  async function askRevenue(ctx) {
+    const date = T.parts().date; const cur = V.get(db, date);
+    setFlow(ctx.from.id, { name: 'revset', data: { date, fromCash: true } });
+    await say(ctx, cur ? `Виручка за сьогодні вже внесена: <b>${money(cur.amount)}</b>.\nЩоб змінити — введіть нову суму (лише число), або «Пропустити». Ще одне фото каси теж можна надіслати.` : 'Тепер вкажіть <b>денну виручку</b> в гривнях (лише число, наприклад 12500), або «Пропустити». Ще одне фото каси теж можна надіслати.', skipKb());
   }
 
   // ---------- файли ----------
@@ -600,10 +781,11 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       const rep = await saveReport(ctx, 'problem', media, f.data.text);
       return menu(ctx, `Дякую, власника повідомлено про проблему #${rep.id}.`);
     }
-    const category = f && f.name === 'report' ? f.data.category : 'photo';
+    const category = f && f.name === 'report' ? f.data.category : f && f.name === 'revset' && f.data.fromCash ? 'cash' : 'photo';
     clearFlow(ctx.from.id);
     await saveReport(ctx, category, media);
-    return menu(ctx, category === 'cash' ? 'Дякую! Звіт каси передано власнику.' : 'Дякую! Якщо це був звіт каси або проблема — натисніть відповідну кнопку під повідомленням.');
+    if (category === 'cash') return askRevenue(ctx);
+    return menu(ctx, 'Дякую! Якщо це був звіт каси або проблема — натисніть відповідну кнопку під повідомленням.');
   });
 
   // ---------- текст: кнопки та кроки діалогів ----------
@@ -637,11 +819,18 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (text === B.help) return showHelpRoot(ctx);
     if (!ctx.isAdmin) return menu(ctx, 'Оберіть дію кнопкою нижче.');
 
-    if (text === B.panel) return showPanel(ctx);
-    if (text === B.working) {
-      const rows = S.working(db);
-      return menu(ctx, `<b>Зараз працюють</b>\n${rows.map((s) => { const emp = E.byId(db, s.emp_id); const min = P.shiftMinutes(s, now()); return `• ${esc(s.name)} — з ${T.uaTime(s.started_at)} · ${T.hoursText(min)}${emp.pay_type === 'hourly' ? ` · ${money(P.payFor(emp, min))}` : ''}`; }).join('\n') || '— ніхто'}`);
+    if (text === B.panel || text === B.panelOld) return showCabinet(ctx, 'month');
+    if (text === B.revenue) return showRevenue(ctx, T.parts().month);
+    if (text === B.ops) {
+      const kb = new InlineKeyboard().text('Усі працівники', 'op:l:all:0').row();
+      for (const emp of E.list(db).filter((x) => x.pay_type !== 'none')) kb.text(emp.name, `op:l:all:${emp.id}`);
+      kb.row().text('⛔ Усі штрафи', 'op:l:fine:0').text('🎁 Усі бонуси', 'op:l:bonus:0').row().text('➕ Усі аванси', 'op:l:advance:0').text('💸 Усі виплати', 'op:l:payout:0');
+      return say(ctx, '<b>📜 Операції</b> — штрафи, аванси, виплати, бонуси. Чиї?', kb);
     }
+    if (text === B.shifts) {
+      return say(ctx, '<b>📅 Зміни</b>', new InlineKeyboard().text('🟢 Хто працює', 'sh:w').text('📅 Останні 30', 'hs:all').row().text('📝 Виправити / додати зміну', 'sh:fix'));
+    }
+    if (text === B.working) return showWorking(ctx);
     if (text === B.employees) {
       const kb = new InlineKeyboard();
       for (const emp of E.list(db, { activeOnly: false })) kb.text(`${emp.active ? '' : '🚫 '}${emp.name} · ${E.payText(emp)}${emp.telegram_id ? '' : ' · ❌ TG'}`, `em:v:${emp.id}`).row();
@@ -658,19 +847,15 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       for (const emp of E.list(db).filter((x) => x.pay_type !== 'none')) kb.text(emp.name, `sal:e:${emp.id}:${T.parts().month}`).row();
       return say(ctx, '<b>Зарплата</b> — чия?', kb);
     }
-    if (text === B.advance || text === B.payout) {
-      const type = text === B.advance ? 'advance' : 'payout';
+    if (LED_BTN[text]) {
+      const type = LED_BTN[text];
       setFlow(uid, { name: 'ledger', type, step: 'emp' });
       const kb = new InlineKeyboard();
       for (const emp of E.list(db).filter((x) => x.pay_type !== 'none')) kb.text(emp.name, `led:emp:${emp.id}`).row();
       kb.text(B.cancel, 'led:no');
-      return say(ctx, `${type === 'advance' ? '➕ Аванс' : '💸 Виплата'} — кому?`, kb);
+      return say(ctx, `${P.TYPES[type].icon} ${cap(P.TYPES[type].label)} — кому?`, kb);
     }
-    if (text === B.fixShift) {
-      const kb = new InlineKeyboard();
-      for (const emp of E.list(db)) kb.text(emp.name, `fx:emp:${emp.id}`).row();
-      return say(ctx, '<b>Виправити зміну</b> — чию?', kb);
-    }
+    if (text === B.fixShift) return showFixPick(ctx);
     if (text === B.reports) {
       return say(ctx, '<b>📁 Звіти</b>', new InlineKeyboard()
         .text('💵 Каса · сьогодні', 'rv:today:cash').text('💵 Каса · останні', 'rv:recent:cash').row()
@@ -696,8 +881,9 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         `Нагадування «не відмітились»: ${db.setting('late_alert') !== '0' ? 'увімкнено (через 1 год після відкриття)' : 'вимкнено'}`,
         `Резервна копія бази: щодня о ${config.backupTime} власнику`,
         `Графік: ${S.scheduleText()}`,
+        `Умови бонусів: ${V.rules(db).tiers.length || 'не задані'}`,
       ];
-      return say(ctx, lines.filter(Boolean).join('\n'), new InlineKeyboard().text('🕘 Час підсумку', 'st:time').text('📊 Підсумок дня зараз', 'st:daily').row().text('💾 Копія зараз', 'st:backup').text('📣 Тест у групу', 'st:test').row().text('🔔 Нагадування вкл/викл', 'st:late').text('🔄 Оновити бота', 'st:update'));
+      return say(ctx, lines.filter(Boolean).join('\n'), new InlineKeyboard().text('🕘 Час підсумку', 'st:time').text('📊 Підсумок дня зараз', 'st:daily').row().text('💾 Копія зараз', 'st:backup').text('📣 Тест у групу', 'st:test').row().text('🔔 Нагадування вкл/викл', 'st:late').text('🎁 Умови бонусів', 'rev:rules').row().text('🔄 Оновити бота', 'st:update'));
     }
     return menu(ctx, 'Оберіть дію кнопкою нижче.');
   });
@@ -707,7 +893,55 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (f.name === 'report') {
       clearFlow(uid);
       await saveReport(ctx, f.data.category, null, text);
+      if (f.data.category === 'cash') return askRevenue(ctx);
       return menu(ctx, 'Збережено як текст. Фото можна надіслати окремо.');
+    }
+    if (f.name === 'revdate') {
+      const d = T.parseDate(text); if (!d) return say(ctx, 'Не зрозумів дату. Формат: ДД.ММ.РРРР', cancelKb());
+      if (d > T.parts().date) return say(ctx, 'Ця дата ще не настала. Введіть сьогоднішню або минулу:', cancelKb());
+      const cur = V.get(db, d);
+      setFlow(uid, { name: 'revset', data: { date: d } });
+      return say(ctx, `Виручка за <b>${T.uaDate(d)}</b>${cur ? ` (зараз ${money(cur.amount)})` : ''}.\nВведіть суму в гривнях (ціле число):`, cancelKb());
+    }
+    if (f.name === 'revset') {
+      if (text === B.skip) { clearFlow(uid); return menu(ctx, f.data.fromCash ? 'Дякую! Звіт каси передано власнику. Виручку можна внести пізніше.' : 'Скасовано.'); }
+      const n = num(text);
+      if (!Number.isInteger(n) || n < 0) return say(ctx, 'Введіть суму цілим числом, наприклад 12500:', f.data.fromCash ? skipKb() : cancelKb());
+      clearFlow(uid);
+      const res = V.set(db, f.data.date, n, { by: ctx.emp.id, author: ctx.emp.name });
+      if (!res.ok) return menu(ctx, `❌ ${res.reason}`);
+      return revenueSaved(ctx, f.data.date, res);
+    }
+    if (f.name === 'opamount' || f.name === 'opcomment') {
+      if (!E.isOwner(ctx.emp)) { clearFlow(uid); return menu(ctx, 'Виправляти записи може лише власник.'); }
+      let patch;
+      if (f.name === 'opamount') { const n = num(text); if (!Number.isInteger(n) || n <= 0) return say(ctx, 'Введіть ціле число більше за 0:', cancelKb()); patch = { amount: n }; }
+      else patch = { comment: text };
+      clearFlow(uid);
+      const r = P.editLedger(db, f.data.id, patch, ctx.emp.id);
+      if (!r.ok) return menu(ctx, `❌ ${r.reason}`);
+      await menu(ctx, `✅ Запис #${r.op.id} виправлено:\n${esc(P.ledgerLine(r.op, { withName: true }))}\nЗалишок ${esc(r.op.emp_name)}: <b>${money(P.balanceOf(db, E.byId(db, r.op.emp_id)).balance)}</b>`);
+      return notify.event(`✏️ ${esc(ctx.emp.name)} виправив(ла) запис #${r.op.id}\nбуло: ${esc(P.ledgerLine(r.before, { withName: true }))}\nстало: ${esc(P.ledgerLine(r.op, { withName: true }))}`, { actorTgId: uid });
+    }
+    if (f.name === 'ruleadd') {
+      if (!E.isOwner(ctx.emp)) { clearFlow(uid); return menu(ctx, 'Умови бонусів змінює лише власник.'); }
+      if (f.step === 'from') {
+        const n = num(text); if (!Number.isInteger(n) || n < 0) return say(ctx, 'Введіть суму цілим числом, наприклад 10000:', cancelKb());
+        f.data.from = n; f.step = 'unit';
+        return say(ctx, `Виручка від ${money(n)}. Який бонус?`, new InlineKeyboard().text('Фіксована сума, грн', 'br:unit:uah').text('Відсоток від виручки', 'br:unit:pct'));
+      }
+      if (f.step === 'value') {
+        const v = num(text);
+        if (!(v > 0) || (f.data.unit === 'pct' && v > 100) || (f.data.unit === 'uah' && !Number.isInteger(v))) return say(ctx, f.data.unit === 'pct' ? 'Введіть відсоток від 0 до 100, наприклад 2 або 1,5:' : 'Введіть суму цілим числом, наприклад 200:', cancelKb());
+        clearFlow(uid);
+        const r = V.rules(db);
+        r.tiers = r.tiers.filter((t) => t.from !== f.data.from); // одна умова на поріг
+        r.tiers.push({ from: f.data.from, unit: f.data.unit, value: v });
+        V.setRules(db, r, ctx.emp.id);
+        await menu(ctx, '✅ Умову додано.');
+        return showRules(ctx);
+      }
+      return say(ctx, 'Оберіть тип бонусу кнопкою вище або скасуйте.', cancelKb());
     }
     if (f.name === 'problem') {
       if (f.step === 'text') {
@@ -746,14 +980,14 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (f.name === 'hpmedia') { if (text === B.done) { clearFlow(uid); await menu(ctx, '✅ Готово.'); return showArticle(ctx, f.data.id); } return say(ctx, 'Надішліть фото / відео або натисніть «Готово».', doneKb()); }
     if (f.name === 'ledger') {
       if (f.step === 'amount') {
-        const n = Number(text.replace(/\s/g, '').replace(',', '.'));
+        const n = num(text);
         if (!Number.isInteger(n) || n <= 0) return say(ctx, 'Введіть ціле число більше за 0, наприклад 1500:', cancelKb());
         f.data.amount = n; f.step = 'comment';
-        return say(ctx, 'Коментар (за що / за який період), або Пропустити:', skipKb());
+        return say(ctx, f.type === 'fine' ? 'Причина штрафу (коментар), або Пропустити:' : f.type === 'bonus' ? 'За що бонус (коментар), або Пропустити:' : 'Коментар (за що / за який період), або Пропустити:', skipKb());
       }
       if (f.step === 'comment') {
         f.data.comment = text === B.skip ? null : text; f.step = 'confirm'; f.data.nonce = nonce();
-        const label = f.type === 'advance' ? '➕ Аванс' : '💸 Виплата';
+        const label = `${P.TYPES[f.type].icon} ${cap(P.TYPES[f.type].label)}`;
         return say(ctx, `${label}: <b>${money(f.data.amount)}</b> — <b>${esc(f.data.emp.name)}</b>${f.data.comment ? `\nКоментар: ${esc(f.data.comment)}` : ''}\n\nПідтвердити?`, new InlineKeyboard().text('✅ Підтвердити', `led:ok:${f.data.nonce}`).text('❌ Скасувати', 'led:no'));
       }
       return say(ctx, 'Оберіть працівника кнопкою вище або скасуйте.', cancelKb());
@@ -772,6 +1006,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
       const r = S.edit(db, s.id, f.data.which === 'st' ? { started_at: iso, note: 'виправлено адміністратором' } : { ended_at: iso, note: 'виправлено адміністратором' }, ctx.emp.id);
       if (!r.ok) return say(ctx, `❌ ${r.reason}`, cancelKb());
       clearFlow(uid);
+      rebonus(s.date, r.shift.date);
       await menu(ctx, `✅ Зміну виправлено: ${esc(r.shift.name)} ${esc(S.line(r.shift))}`);
       return notify.event(`📝 ${esc(ctx.emp.name)} виправив(ла) зміну ${esc(r.shift.name)}: ${esc(S.line(r.shift))}`, { actorTgId: uid });
     }
@@ -784,6 +1019,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         const r = S.create(db, f.data.empId, T.kyivToIso(f.data.date, f.data.start), endIso, ctx.emp.id);
         if (!r.ok) return say(ctx, `❌ ${r.reason}`, cancelKb());
         clearFlow(uid);
+        rebonus(r.shift.date);
         await menu(ctx, `✅ Зміну додано: ${esc(r.shift.name)} ${esc(S.line(r.shift))}`);
         return notify.event(`📝 ${esc(ctx.emp.name)} додав(ла) зміну ${esc(r.shift.name)}: ${esc(S.line(r.shift))}`, { actorTgId: uid });
       }

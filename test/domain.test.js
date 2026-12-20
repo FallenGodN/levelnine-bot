@@ -17,10 +17,10 @@ const byName = (db, n) => db.prepare('SELECT * FROM employees WHERE name = ?').g
 const at = (date, time) => new Date(T.kyivToIso(date, time));
 const tmpFile = (name) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ln9-')), name);
 
-test('seed: Юлія та Ірина по 100 грн/год, власник без зарплати', () => {
+test('seed: Юлія, Юліанна, Яна, Софія по 100 грн/год, власник без зарплати', () => {
   const db = fresh();
   assert.deepStrictEqual(E.list(db).map((e) => [e.name, e.pay_type, e.rate, e.role]), [
-    ['Юлія', 'hourly', 100, 'employee'], ['Ірина', 'hourly', 100, 'employee'], ['Власник', 'none', 0, 'owner'],
+    ['Юлія', 'hourly', 100, 'employee'], ['Юліанна', 'hourly', 100, 'employee'], ['Яна', 'hourly', 100, 'employee'], ['Софія', 'hourly', 100, 'employee'], ['Власник', 'none', 0, 'owner'],
   ]);
 });
 
@@ -34,13 +34,15 @@ test('migration: an old daily base becomes hourly, the cleaner is deactivated, n
     INSERT INTO reports (date, kind, file_id, author) VALUES ('2026-09-21','photo','F','Юлія');`);
   raw.close();
   const db = open(file);
-  assert.deepStrictEqual(E.list(db).map((e) => [e.name, e.pay_type, e.rate]), [['Юлія', 'hourly', 100], ['Ірина', 'hourly', 100], ['Власник', 'none', 0]]);
+  assert.deepStrictEqual(E.list(db).map((e) => [e.name, e.pay_type, e.rate]), [['Юлія', 'hourly', 100], ['Юліанна', 'hourly', 100], ['Яна', 'hourly', 100], ['Софія', 'hourly', 100], ['Власник', 'none', 0]]);
+  assert.strictEqual(E.list(db, { activeOnly: false }).find((e) => e.name === 'Ірина').active, 0); // Ірину прибрано, історія лишилась
+  assert.ok(require('fs').readdirSync(require('path').join(require('path').dirname(file), 'backups')).some((f) => /^before-v3-/.test(f)));
   assert.strictEqual(E.list(db, { activeOnly: false }).find((e) => e.name === 'Прибиральник').active, 0);
   assert.deepStrictEqual([R.byId(db, 1).category, R.byId(db, 1).status], ['cash', 'new']);
-  assert.strictEqual(db.setting('schema_v'), '2');
+  assert.strictEqual(db.setting('schema_v'), '3');
   db.close();
   const again = open(file);
-  assert.strictEqual(E.list(again).length, 3); again.close();
+  assert.strictEqual(E.list(again).length, 5); again.close();
 });
 
 test('kyiv time, money with kopecks, hours text', () => {
@@ -87,7 +89,7 @@ test('shift: start, duplicate start, end, pay to the minute', () => {
 });
 
 test('auto-close at 22:20: not before, exactly at 22:20 of the start date, once; late start closes next day', () => {
-  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Ірина');
+  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Юліанна');
   S.start(db, yu, at('2026-09-21', '08:00'));
   S.start(db, ir, at('2026-09-21', '22:30'));
   assert.strictEqual(S.autoClose(db, at('2026-09-21', '22:19')).length, 0);
@@ -97,7 +99,7 @@ test('auto-close at 22:20: not before, exactly at 22:20 of the start date, once;
   assert.strictEqual(S.autoClose(db, at('2026-09-21', '23:00')).length, 0);
   assert.strictEqual(S.working(db).length, 1);
   const c2 = S.autoClose(db, at('2026-09-22', '22:20'));
-  assert.strictEqual(c2.length, 1); assert.strictEqual(c2[0].name, 'Ірина');
+  assert.strictEqual(c2.length, 1); assert.strictEqual(c2[0].name, 'Юліанна');
   assert.strictEqual(T.parts(new Date(c2[0].ended_at)).date, '2026-09-22');
   const s = S.byId(db, closed[0].id);
   assert.strictEqual(s.auto_closed, 1);
@@ -106,7 +108,7 @@ test('auto-close at 22:20: not before, exactly at 22:20 of the start date, once;
 });
 
 test('payroll: month totals to the minute, owner excluded, day stats', () => {
-  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Ірина'); const ow = byName(db, 'Власник');
+  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Юліанна'); const ow = byName(db, 'Власник');
   S.start(db, yu, at('2026-09-01', '09:00')); S.end(db, yu, at('2026-09-01', '15:30'));
   S.start(db, yu, at('2026-09-02', '09:00')); S.end(db, yu, at('2026-09-02', '12:15'));
   S.start(db, yu, at('2026-09-02', '14:00')); S.end(db, yu, at('2026-09-02', '16:00'));
@@ -117,7 +119,7 @@ test('payroll: month totals to the minute, owner excluded, day stats', () => {
   assert.strictEqual(P.accruedMonth(db, ir, '2026-09'), 500);
   assert.strictEqual(P.accruedMonth(db, ow, '2026-09'), 0);
   const rep = P.monthlyReport(db, '2026-09');
-  assert.deepStrictEqual(rep.rows.map((r) => r.emp.name), ['Юлія', 'Ірина']);
+  assert.deepStrictEqual(rep.rows.map((r) => r.emp.name), ['Юлія', 'Юліанна', 'Яна', 'Софія']);
   assert.deepStrictEqual([rep.total.minutes, rep.total.accrued], [1005, 1675]);
   const ds = P.dayStats(db, '2026-09-02');
   assert.deepStrictEqual([ds.rows.length, ds.minutes, ds.accrued], [1, 315, 525]);
@@ -126,26 +128,104 @@ test('payroll: month totals to the minute, owner excluded, day stats', () => {
   assert.deepStrictEqual([s.hours, s.accrued, s.balance], ['11 год 45 хв', 1175, 1175]);
 });
 
-test('ledger: advances, payouts, balance, owner refused, idempotent', () => {
+test('ledger: advances, payouts, fines, bonuses, balance, owner refused, idempotent', () => {
   const db = fresh(); const yu = byName(db, 'Юлія'); const ow = byName(db, 'Власник');
-  S.start(db, yu, at('2026-09-01', '09:00')); S.end(db, yu, at('2026-09-01', '19:00'));
-  const a = P.addLedger(db, { emp_id: yu.id, type: 'advance', amount: 300, comment: 'на тиждень', admin_id: ow.id, idem_key: 'k1' });
+  S.start(db, yu, at('2026-09-01', '09:00')); S.end(db, yu, at('2026-09-01', '19:00')); // 1000 грн
+  const D = '2026-09-02';
+  const a = P.addLedger(db, { emp_id: yu.id, type: 'advance', amount: 300, comment: 'на тиждень', admin_id: ow.id, idem_key: 'k1', ref_date: D });
   assert.deepStrictEqual([a.ok, a.dup], [true, false]);
-  assert.strictEqual(P.addLedger(db, { emp_id: yu.id, type: 'advance', amount: 300, admin_id: ow.id, idem_key: 'k1' }).dup, true);
-  P.addLedger(db, { emp_id: yu.id, type: 'payout', amount: 500, admin_id: ow.id, idem_key: 'k2' });
-  const s = P.summary(db, yu, '2026-09');
+  assert.strictEqual(P.addLedger(db, { emp_id: yu.id, type: 'advance', amount: 300, admin_id: ow.id, idem_key: 'k1', ref_date: D }).dup, true);
+  P.addLedger(db, { emp_id: yu.id, type: 'payout', amount: 500, admin_id: ow.id, idem_key: 'k2', ref_date: D });
+  let s = P.summary(db, yu, '2026-09');
   assert.deepStrictEqual([s.accrued, s.advances, s.payouts, s.balance], [1000, 300, 500, 200]);
-  assert.strictEqual(P.addLedger(db, { emp_id: ow.id, type: 'advance', amount: 100 }).ok, false);
+  // штраф зменшує, бонус збільшує
+  const f = P.addLedger(db, { emp_id: yu.id, type: 'fine', amount: 150, comment: 'запізнення', admin_id: ow.id, idem_key: 'k3', ref_date: D });
+  P.addLedger(db, { emp_id: yu.id, type: 'bonus', amount: 400, admin_id: ow.id, idem_key: 'k4', ref_date: D });
+  s = P.summary(db, yu, '2026-09');
+  assert.deepStrictEqual([s.accrued, s.bonuses, s.fines, s.earned, s.advances, s.payouts, s.balance], [1000, 400, 150, 1250, 300, 500, 450]);
+  // операція іншого місяця не потрапляє у вересень, але входить у загальний залишок
+  P.addLedger(db, { emp_id: yu.id, type: 'fine', amount: 50, idem_key: 'k5', ref_date: '2026-10-03' });
+  s = P.summary(db, yu, '2026-09', '2026-10');
+  assert.deepStrictEqual([s.fines, s.balance], [150, 400]);
+  assert.deepStrictEqual(P.period(db, yu, '2026-10-01', '2026-10-31').fines, 50);
+  // історія та фільтри
+  assert.deepStrictEqual(P.ops(db, { empId: yu.id, type: 'fine' }).map((l) => l.amount), [50, 150]);
+  assert.strictEqual(P.ops(db, { empId: yu.id }).length, 5);
+  assert.match(P.ledgerLine(P.getLedger(db, f.id), { withName: true }), /⛔ 02\.09\.2026 · Юлія · штраф 150 грн · запізнення/);
+  // виправлення і видалення керівником: старе значення в аудиті, видалене не рахується
+  const e = P.editLedger(db, f.id, { amount: 100, comment: 'запізнення 10 хв' }, ow.id);
+  assert.deepStrictEqual([e.ok, e.before.amount, e.op.amount, e.op.comment, e.op.edited_by], [true, 150, 100, 'запізнення 10 хв', ow.id]);
+  assert.strictEqual(P.summary(db, yu, '2026-09', '2026-10').balance, 450);
+  assert.strictEqual(P.editLedger(db, f.id, { amount: -5 }, ow.id).ok, false);
+  assert.strictEqual(P.removeLedger(db, f.id, ow.id).ok, true);
+  assert.strictEqual(P.summary(db, yu, '2026-09', '2026-10').balance, 550);
+  assert.strictEqual(P.ops(db, { empId: yu.id, type: 'fine' }).length, 1);
+  assert.strictEqual(P.removeLedger(db, f.id, ow.id).ok, false);
+  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM audit WHERE action IN ('ledger.edit','ledger.delete')").get().c, 2);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM ledger').get().c, 5); // запис лишився в базі
+  assert.strictEqual(P.addLedger(db, { emp_id: ow.id, type: 'fine', amount: 100 }).ok, false);
   assert.strictEqual(P.addLedger(db, { emp_id: yu.id, type: 'advance', amount: 10.5 }).ok, false);
+  // звіт за період: витрати на персонал = за години + бонуси − штрафи
+  const rep = P.periodReport(db, '2026-09-01', '2026-09-30');
+  assert.deepStrictEqual([rep.total.accrued, rep.total.bonuses, rep.total.fines, rep.total.cost], [1000, 400, 0, 1400]);
+});
+
+test('revenue: daily entry, bonus rules, auto bonuses, recalculation, manual override kept', () => {
+  const V = require('../src/revenue');
+  const db = fresh(); const yu = byName(db, 'Юлія'); const yl = byName(db, 'Юліанна'); const ya = byName(db, 'Яна'); const ow = byName(db, 'Власник');
+  const D = '2026-12-14';
+  S.start(db, yu, at(D, '08:00')); S.end(db, yu, at(D, '15:00'));
+  S.start(db, yl, at(D, '15:00')); S.end(db, yl, at(D, '22:00'));
+  S.start(db, ow, at(D, '10:00')); S.end(db, ow, at(D, '12:00')); // власник не отримує бонусів
+  // без умов бонусів немає
+  let r = V.set(db, D, 12000, { by: yu.id, author: 'Юлія' });
+  assert.deepStrictEqual([r.ok, r.prev, r.bonus.given.length], [true, null, 0]);
+  assert.strictEqual(V.set(db, D, -1).ok, false);
+  assert.strictEqual(V.set(db, D, 10.5).ok, false);
+  // умови: від 10 000 → 200 грн кожному, від 20 000 → 2 % виручки
+  V.setRules(db, { split: 'each', tiers: [{ from: 20000, unit: 'pct', value: 2 }, { from: 10000, unit: 'uah', value: 200 }] }, ow.id);
+  assert.deepStrictEqual(V.rules(db).tiers.map((t) => t.from), [10000, 20000]);
+  assert.match(V.rulesText(V.rules(db)), /1\. від 10 000 грн → 200 грн\n2\. від 20 000 грн → 2 % виручки\nРозподіл: кожному/);
+  assert.deepStrictEqual([V.calcBonus(V.rules(db), 9999, 2).perPerson, V.calcBonus(V.rules(db), 10000, 2).perPerson, V.calcBonus(V.rules(db), 25000, 2).perPerson], [0, 200, 500]);
+  assert.strictEqual(V.calcBonus({ split: 'shared', tiers: [{ from: 0, unit: 'pct', value: 3 }] }, 20000, 3).perPerson, 200);
+  r = V.set(db, D, 12000, { by: ow.id, author: 'Власник' });
+  assert.deepStrictEqual(r.bonus.given.map((g) => [g.emp.name, g.amount]), [['Юлія', 200], ['Юліанна', 200]]);
+  assert.deepStrictEqual([P.summary(db, yu, '2026-12').bonuses, P.summary(db, ya, '2026-12').bonuses], [200, 0]);
+  // повторне внесення не дублює
+  V.set(db, D, 12000, { by: ow.id });
+  assert.strictEqual(P.ops(db, { type: 'bonus' }).length, 2);
+  // змінили виручку → бонуси перераховано (2 % від 25 000 = 500)
+  r = V.set(db, D, 25000, { by: ow.id });
+  assert.deepStrictEqual([r.prev, P.summary(db, yu, '2026-12').bonuses, P.ops(db, { type: 'bonus' }).length], [12000, 500, 2]);
+  // хтось прийшов пізніше → перерахунок додає і йому
+  S.start(db, ya, at(D, '18:00')); S.end(db, ya, at(D, '22:00'));
+  V.recalc(db, D);
+  assert.strictEqual(P.summary(db, ya, '2026-12').bonuses, 500);
+  // керівник виправив бонус Юлії вручну → перерахунок його не чіпає
+  const op = P.ops(db, { empId: yu.id, type: 'bonus' })[0];
+  P.editLedger(db, op.id, { amount: 700 }, ow.id);
+  V.set(db, D, 30000, { by: ow.id });
+  assert.deepStrictEqual([P.summary(db, yu, '2026-12').bonuses, P.summary(db, yl, '2026-12').bonuses], [700, 600]);
+  // видалений авто-бонус не повертається
+  P.removeLedger(db, P.ops(db, { empId: yl.id, type: 'bonus' })[0].id, ow.id);
+  V.recalc(db, D);
+  assert.strictEqual(P.summary(db, yl, '2026-12').bonuses, 0);
+  // історія та суми
+  V.set(db, '2026-12-15', 8000, { by: ow.id }); V.set(db, '2026-12-21', 5000, { by: ow.id });
+  assert.deepStrictEqual([V.sum(db, '2026-12-14', '2026-12-20'), V.sum(db, '2026-12-01', '2026-12-31'), V.between(db, '2026-12-01', '2026-12-31').length], [38000, 43000, 3]);
+  assert.strictEqual(V.bonusOn(db, D), 700 + 600);
+  // виручку нижче порога → авто-бонуси знято (крім виправленого вручну)
+  V.set(db, D, 5000, { by: ow.id });
+  assert.deepStrictEqual([P.summary(db, ya, '2026-12').bonuses, P.summary(db, yu, '2026-12').bonuses], [0, 700]);
 });
 
 test('employees: link by id, link by code, uniqueness', () => {
-  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Ірина');
+  const db = fresh(); const yu = byName(db, 'Юлія'); const ir = byName(db, 'Юліанна');
   assert.strictEqual(E.link(db, yu.id, 111, null).ok, true);
   assert.strictEqual(E.link(db, ir.id, 111, null).ok, false);
   const code = E.makeLinkCode(db, ir.id);
   assert.strictEqual(E.redeemCode(db, '000000', 222).ok, false);
-  assert.strictEqual(E.redeemCode(db, code, 222).emp.name, 'Ірина');
+  assert.strictEqual(E.redeemCode(db, code, 222).emp.name, 'Юліанна');
   assert.strictEqual(E.redeemCode(db, code, 333).ok, false);
 });
 
@@ -163,7 +243,7 @@ test('shift edit and delete by admin', () => {
 test('reports: categories, problems open/done, filters', () => {
   const db = fresh();
   R.add(db, { date: '2026-09-21', kind: 'photo', category: 'cash', file_id: 'F1', author: 'Юлія', comment: 'вечір' });
-  R.add(db, { date: '2026-09-21', kind: 'video', category: 'problem', file_id: 'V1', author: 'Ірина', comment: 'тече кран' });
+  R.add(db, { date: '2026-09-21', kind: 'video', category: 'problem', file_id: 'V1', author: 'Юліанна', comment: 'тече кран' });
   R.add(db, { date: '2026-09-20', kind: 'photo', category: 'photo', file_id: 'F2', author: 'Юлія' });
   assert.strictEqual(R.onDate(db, '2026-09-21').length, 2);
   assert.strictEqual(R.onDate(db, '2026-09-21', 'cash').length, 1);
@@ -171,7 +251,7 @@ test('reports: categories, problems open/done, filters', () => {
   assert.strictEqual(R.openProblems(db).length, 1);
   R.setStatus(db, 2, 'done');
   assert.strictEqual(R.openProblems(db).length, 0);
-  assert.match(R.line(R.byId(db, 2)), /🚨 Проблема.*🎥 відео.*Ірина · ✅ вирішено/);
+  assert.match(R.line(R.byId(db, 2)), /🚨 Проблема.*🎥 відео.*Юліанна · ✅ вирішено/);
   assert.match(R.line(R.byId(db, 1)), /💵 Звіт каси.*📷 фото.*Юлія/);
 });
 

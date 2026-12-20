@@ -83,6 +83,10 @@ const money = (n) => {
   const kop = Math.round((abs - Math.floor(abs)) * 100);
   return `${neg}${whole}${kop ? ',' + String(kop).padStart(2, '0') : ''} грн`;
 };
+/** Тиждень пн–нд, у який входить дата → ['YYYY-MM-DD', 'YYYY-MM-DD'] */
+const weekRange = (date) => { const wd = weekdayOf(date); const mon = addDays(date, -((wd + 6) % 7)); return [mon, addDays(mon, 6)]; };
+const monthRange = (month) => [`${month}-01`, `${month}-31`];
+const uaDay = (date) => { const [, m, d] = date.split('-'); return `${d}.${m}`; };
 /** 755 хв → «12 год 35 хв» */
 const hoursText = (min) => { min = Math.max(0, Math.round(min)); return `${Math.floor(min / 60)} год ${String(min % 60).padStart(2, '0')} хв`; };
 
@@ -92,4 +96,4 @@ function durText(a, b) {
   return `${Math.floor(min / 60)} год ${String(min % 60).padStart(2, '0')} хв`;
 }
 
-module.exports = { parts, fromKyiv, parseDate, parseTime, kyivToIso, iso, uaDate, uaDateTime, uaTime, uaMonth, addMonths, addDays, weekdayOf, hoursBetween, durText, WDS, money, hoursText };
+module.exports = { parts, fromKyiv, parseDate, parseTime, kyivToIso, iso, uaDate, uaDateTime, uaTime, uaMonth, addMonths, addDays, weekdayOf, hoursBetween, durText, WDS, money, hoursText, weekRange, monthRange, uaDay };

@@ -10,6 +10,7 @@ const E = require('../src/employees');
 const S = require('../src/shifts');
 const P = require('../src/payroll');
 const R = require('../src/reports');
+const V = require('../src/revenue');
 const { createBot, B } = require('../src/bot');
 const { createNotifier } = require('../src/notify');
 const { createScheduler } = require('../src/scheduler');
@@ -66,7 +67,8 @@ test('unlinked user sees their ID; owner gets the admin menu without any AI butt
   await h.text(OWNER, '/start');
   assert.match(h.lastText(OWNER), /Вітаю, Власник/);
   const kb = h.kbTexts(h.last(OWNER));
-  for (const b of [B.panel, B.working, B.employees, B.history, B.payroll, B.advance, B.payout, B.fixShift, B.reports, B.monthly, B.cash, B.photo, B.problem, B.help, B.alarm, B.settings, '🟢 Прийшов']) assert.ok(kb.includes(b), `missing ${b}`);
+  for (const b of [B.panel, B.revenue, B.payroll, B.ops, B.advance, B.payout, B.fine, B.bonus, B.employees, B.shifts, B.reports, B.monthly, B.cash, B.problem, B.help, B.alarm, B.settings, '🟢 Прийшов']) assert.ok(kb.includes(b), `missing ${b}`);
+  assert.strictEqual(B.panel, '👑 Кабінет');
   assert.doesNotMatch(kb, /AI/);
 });
 
@@ -80,7 +82,7 @@ test('linking by code, attendance to the minute, owner + group notified, employe
   assert.match(h.lastText(YU), /Ви — <b>Юлія<\/b>/);
   const kb = h.kbTexts(h.last(YU));
   for (const b of ['🟢 Прийшла', '🔴 Пішла', B.stats, B.salary, B.cash, B.photo, B.problem, B.help]) assert.ok(kb.includes(b), `missing ${b}`);
-  assert.doesNotMatch(kb, /ТЕРМІНОВО|Панель/);
+  assert.doesNotMatch(kb, /ТЕРМІНОВО|Кабінет|Штраф|Виручка|Операції/);
   assert.match(h.lastText(GROUP), /Юлія прив'язав/);
   assert.match(h.lastText(OWNER), /Юлія прив'язав/); // owner gets it too
 
@@ -97,7 +99,10 @@ test('linking by code, attendance to the minute, owner + group notified, employe
   assert.match(h.lastText(YU), /Зміну закрито[\s\S]*2 год 30 хв · 250 грн/);
   assert.match(h.lastText(OWNER), /пішла[\s\S]*2 год 30 хв · 250 грн/);
   await h.text(YU, '💰 Моя зарплата');
-  assert.match(h.lastText(YU), /Відпрацьовано: <b>2 год 30 хв<\/b>[\s\S]*Нараховано за місяць: <b>250 грн<\/b>/);
+  const sal = h.sent(YU)[h.sent(YU).length - 2].text;
+  assert.match(sal, /Сьогодні: 2 год 30 хв · 250 грн\nЦей тиждень \(\d\d\.\d\d–\d\d\.\d\d\): 2 год 30 хв · 250 грн/);
+  assert.match(sal, /Відпрацьовано: <b>2 год 30 хв<\/b>[\s\S]*Нараховано за місяць: <b>250 грн<\/b>/);
+  assert.match(h.kbTexts(h.last(YU)), /my:ops/);
   await h.text(YU, '📊 Моя статистика');
   assert.match(h.lastText(YU), /Відпрацьовано: <b>2 год 30 хв<\/b> · 250 грн/);
 });
@@ -107,7 +112,7 @@ test('advance flow: confirmation, double tap ignored, employee cannot use it', a
   E.link(h.db, 1, YU, null);
   await h.text(OWNER, B.advance);
   assert.match(h.kbTexts(h.last(OWNER)), /led:emp:1/);
-  assert.doesNotMatch(h.kbTexts(h.last(OWNER)), /led:emp:3/); // the owner is not payable
+  assert.doesNotMatch(h.kbTexts(h.last(OWNER)), /led:emp:5/); // the owner is not payable
   await h.cb(OWNER, 'led:emp:1');
   await h.text(OWNER, '1000');
   await h.text(OWNER, 'за тиждень');
@@ -121,7 +126,8 @@ test('advance flow: confirmation, double tap ignored, employee cannot use it', a
   await h.text(YU, B.advance);
   assert.match(h.lastText(YU), /Оберіть дію/);
   await h.text(YU, B.salary);
-  assert.match(h.lastText(YU), /Аванси за місяць: 1 000 грн[\s\S]*Залишок до виплати: -1 000 грн/);
+  assert.match(h.sent(YU)[h.sent(YU).length - 2].text, /Аванси за місяць: 1 000 грн[\s\S]*Залишок до виплати: -1 000 грн/);
+  assert.match(h.lastText(YU), /Останні операції<\/b>\n➕ \d\d\.\d\d\.\d{4} · аванс 1 000 грн · за тиждень/);
 });
 
 test('reports: photo defaults to фото-звіт, cash flow, video problem, reclassify, list, done, owner gets media', async () => {
@@ -140,7 +146,7 @@ test('reports: photo defaults to фото-звіт, cash flow, video problem, re
   await h.photo(YU);
   assert.strictEqual(R.byId(h.db, 2).category, 'cash');
   assert.match(h.lastText(GROUP), /💵 Звіт каси #2 від Юлія/);
-  assert.match(h.lastText(YU), /Звіт каси передано власнику/);
+  assert.match(h.lastText(YU), /вкажіть <b>денну виручку<\/b>/); // після звіту каси бот питає виручку
   // problem with description + video
   await h.text(YU, B.problem);
   assert.match(h.lastText(YU), /Опишіть проблему/);
@@ -213,27 +219,52 @@ test('help base: empty for employee, admin adds an article with photos, employee
   assert.strictEqual(H.byId(h.db, art.id), null);
 });
 
-test('owner panel shows live hours, pay, month totals, reports and open problems', async () => {
+test('manager cabinet: all employees with hours, pay, bonuses, fines, advances, staff cost; day / week / month', async () => {
   const h = await harness();
   E.link(h.db, 1, YU, null);
   const yu = E.byId(h.db, 1);
   S.start(h.db, yu, new Date(Date.now() - 90 * 60000)); // 1 h 30 on shift now
-  const ir = E.byId(h.db, 2);
+  const yl = E.byId(h.db, 2); const own = E.owner(h.db).id;
   const d = T.parts().date;
-  S.start(h.db, ir, at(d, '00:10')); S.end(h.db, ir, at(d, '02:10')); // 2 h today
-  R.add(h.db, { date: d, kind: 'photo', category: 'cash', author: 'Ірина' });
-  R.add(h.db, { date: d, kind: 'text', category: 'problem', author: 'Ірина', comment: 'зламався замок' });
+  S.start(h.db, yl, at(d, '00:10')); S.end(h.db, yl, at(d, '02:10')); // 2 h today
+  R.add(h.db, { date: d, kind: 'photo', category: 'cash', author: 'Юліанна' });
+  R.add(h.db, { date: d, kind: 'text', category: 'problem', author: 'Юліанна', comment: 'зламався замок' });
+  P.addLedger(h.db, { emp_id: 2, type: 'fine', amount: 50, admin_id: own, idem_key: 'f1', ref_date: d });
+  P.addLedger(h.db, { emp_id: 2, type: 'advance', amount: 100, admin_id: own, idem_key: 'a1', ref_date: d });
+  V.setRules(h.db, { split: 'each', tiers: [{ from: 1000, unit: 'uah', value: 80 }] }, own);
+  V.set(h.db, d, 4000, { by: own, author: 'Власник' }); // бонус 80 грн кожному з двох
   await h.text(OWNER, B.panel);
-  const t = h.lastText(OWNER);
-  assert.match(t, /Панель власника/);
+  let t = h.lastText(OWNER);
+  assert.match(t, /Кабінет керівника<\/b> · \S+ \d{4}/); // за замовчуванням місяць
   assert.match(t, /Зараз працюють:<\/b>\n• Юлія — з \d\d:\d\d · 1 год 30 хв · 150 грн/);
-  assert.match(t, /Сьогодні:<\/b>\n[\s\S]*Ірина — 2 год 00 хв · 200 грн/);
-  assert.match(t, /Юлія — 1 год 30 хв · нараховано 150 грн/);
+  assert.match(t, /<b>Юлія<\/b> — 1 год 30 хв\n  за години 150 грн · бонуси 80 грн · штрафи 0 грн · <b>нараховано 230 грн<\/b>\n  аванси 0 грн · виплати 0 грн · до виплати <b>230 грн<\/b>/);
+  assert.match(t, /<b>Юліанна<\/b> — 2 год 00 хв\n  за години 200 грн · бонуси 80 грн · штрафи 50 грн · <b>нараховано 230 грн<\/b>\n  аванси 100 грн · виплати 0 грн · до виплати <b>130 грн<\/b>/);
+  assert.match(t, /<b>Яна<\/b> — 0 год 00 хв[\s\S]*<b>Софія<\/b> — 0 год 00 хв/); // усі працівники
+  assert.match(t, /Разом:<\/b> 3 год 30 хв · за години 350 грн · бонуси 160 грн · штрафи 50 грн · аванси 100 грн · виплати 0 грн/);
+  assert.match(t, /Витрати на персонал: 460 грн<\/b>\nВиручка за період: 4 000 грн · персонал 12 % виручки\nУсього до виплати зараз: <b>360 грн<\/b>/);
   assert.match(t, /Звіти сьогодні:<\/b> каса 1 · фото 0/);
   assert.match(t, /Відкриті проблеми:<\/b> 1\n• #2 · 🚨 Проблема[\s\S]*зламався замок/);
-  assert.match(h.kbTexts(h.last(OWNER)), /rv:problems/);
-  await h.text(OWNER, B.working);
+  assert.match(h.kbTexts(h.last(OWNER)), /cab:day[\s\S]*cab:week[\s\S]*• Місяць •[\s\S]*rev:m:[\s\S]*op:l:all:0[\s\S]*rv:problems/);
+  await h.cb(OWNER, 'cab:day');
+  t = h.lastText(OWNER);
+  assert.match(t, /Кабінет керівника<\/b> · сьогодні, \d\d\.\d\d\.\d{4}/);
+  assert.match(t, /Витрати на персонал: 460 грн/);
+  await h.cb(OWNER, 'cab:week');
+  assert.match(h.lastText(OWNER), /Кабінет керівника<\/b> · тиждень \d\d\.\d\d–\d\d\.\d\d/);
+  await h.text(OWNER, '👑 Панель'); // стара кнопка зі старої клавіатури теж працює
+  assert.match(h.lastText(OWNER), /Кабінет керівника/);
+  await h.text(OWNER, B.shifts);
+  assert.match(h.kbTexts(h.last(OWNER)), /sh:w[\s\S]*hs:all[\s\S]*sh:fix/);
+  await h.cb(OWNER, 'sh:w');
   assert.match(h.lastText(OWNER), /Юлія — з \d\d:\d\d · 1 год 30 хв · 150 грн/);
+  await h.cb(OWNER, 'sh:fix');
+  assert.match(h.kbTexts(h.last(OWNER)), /fx:emp:1/);
+  // працівник не відкриє кабінет ні кнопкою, ні запитом
+  const before = h.sent(YU).length;
+  await h.cb(YU, 'cab:month'); await h.cb(YU, 'op:l:all:0'); await h.cb(YU, 'rev:m:2026-12'); await h.cb(YU, 'sal:e:2:2026-12');
+  assert.strictEqual(h.sent(YU).length, before);
+  await h.text(YU, B.panel);
+  assert.match(h.lastText(YU), /Оберіть дію/);
 });
 
 test('alarm: confirmation, delivery reported honestly, failures not hidden', async () => {
@@ -242,7 +273,7 @@ test('alarm: confirmation, delivery reported honestly, failures not hidden', asy
   await h.text(IR, B.alarm);
   await h.cb(IR, 'al:yes');
   await h.text(IR, 'Прорвало трубу в залі');
-  assert.match(h.lastText(OWNER), /🚨🚨🚨 <b>ТЕРМІНОВО<\/b>\nВід: <b>Ірина<\/b>[\s\S]*Прорвало трубу/);
+  assert.match(h.lastText(OWNER), /🚨🚨🚨 <b>ТЕРМІНОВО<\/b>\nВід: <b>Юліанна<\/b>[\s\S]*Прорвало трубу/);
   assert.match(h.lastText(IR), /✅ Доставлено власнику\n✅ Доставлено в адмін-чат/);
   h.failing.add(GROUP);
   await h.text(IR, B.alarm); await h.cb(IR, 'al:yes'); await h.text(IR, B.noText);
@@ -329,4 +360,163 @@ test('settings: version and update button', async () => {
   assert.strictEqual(restarted, 1);
   await h.text(OWNER, '/version');
   assert.match(h.lastText(OWNER), /Версія: abc1234/);
+});
+
+test('fines: button → employee → amount → reason → confirm; employee notified; history per employee; counted in salary', async () => {
+  const h = await harness();
+  E.link(h.db, 1, YU, null);
+  const yu = E.byId(h.db, 1);
+  S.start(h.db, yu, new Date(Date.now() - 300 * 60000)); S.end(h.db, yu, new Date(Date.now() - 60000)); // ≈ 5 год
+  await h.text(OWNER, B.fine);
+  assert.match(h.lastText(OWNER), /⛔ Штраф — кому\?/);
+  assert.match(h.kbTexts(h.last(OWNER)), /led:emp:1[\s\S]*led:emp:2[\s\S]*led:emp:3[\s\S]*led:emp:4/);
+  await h.cb(OWNER, 'led:emp:1');
+  assert.match(h.lastText(OWNER), /Штраф для <b>Юлія<\/b>/);
+  await h.text(OWNER, '200');
+  assert.match(h.lastText(OWNER), /Причина штрафу/);
+  await h.text(OWNER, 'запізнення на 20 хв');
+  assert.match(h.lastText(OWNER), /⛔ Штраф: <b>200 грн<\/b> — <b>Юлія<\/b>\nКоментар: запізнення на 20 хв/);
+  const nonce = h.kbTexts(h.last(OWNER)).match(/led:ok:([0-9a-f]+)/)[1];
+  await h.cb(OWNER, `led:ok:${nonce}`);
+  await h.cb(OWNER, `led:ok:${nonce}`); // подвійний тап
+  assert.strictEqual(h.db.prepare("SELECT COUNT(*) c FROM ledger WHERE type = 'fine'").get().c, 1);
+  assert.match(h.lastText(OWNER), /✅ Штраф <b>200 грн<\/b> для <b>Юлія<\/b> записано\.\nКоментар: запізнення на 20 хв\nЗалишок до виплати: <b>\d+(,\d\d)? грн<\/b>/);
+  assert.match(h.lastText(GROUP), /⛔ Штраф 200 грн — Юлія \(запізнення на 20 хв\)/);
+  assert.match(h.lastText(YU), /⛔ Вам нараховано штраф: <b>200 грн<\/b>\nПричина: запізнення на 20 хв/);
+  // штраф без коментаря + ручний бонус
+  await h.text(OWNER, B.fine); await h.cb(OWNER, 'led:emp:1'); await h.text(OWNER, '50'); await h.text(OWNER, B.skip);
+  await h.cb(OWNER, `led:ok:${h.kbTexts(h.last(OWNER)).match(/led:ok:([0-9a-f]+)/)[1]}`);
+  await h.text(OWNER, B.bonus); await h.cb(OWNER, 'led:emp:1'); await h.text(OWNER, '300'); await h.text(OWNER, 'за суботу');
+  await h.cb(OWNER, `led:ok:${h.kbTexts(h.last(OWNER)).match(/led:ok:([0-9a-f]+)/)[1]}`);
+  assert.match(h.lastText(YU), /🎁 Вам нараховано бонус: <b>300 грн<\/b>\nКоментар: за суботу/);
+  const s = P.summary(h.db, yu, T.parts().month);
+  assert.deepStrictEqual([s.fines, s.bonuses, s.earned, s.balance], [250, 300, P.round2(s.accrued + 50), P.round2(s.accrued + 50)]);
+  // зарплата працівника: штрафи й бонуси видно
+  await h.text(YU, B.salary);
+  const sal = h.sent(YU)[h.sent(YU).length - 2].text;
+  assert.match(sal, /Сьогодні: \d год \d\d хв · \d+(,\d\d)? грн \+ бонус 300 грн − штраф 250 грн = <b>/);
+  assert.match(sal, /Бонуси: \+300 грн\nШтрафи: −250 грн\nНараховано за місяць: <b>/);
+  // історія штрафів по працівнику (з картки працівника)
+  await h.text(OWNER, B.employees); await h.cb(OWNER, 'em:v:1');
+  assert.match(h.kbTexts(h.last(OWNER)), /op:l:fine:1[\s\S]*op:l:all:1/);
+  await h.cb(OWNER, 'op:l:fine:1');
+  const t = h.lastText(OWNER);
+  assert.match(t, /Штраф: історія<\/b> — Юлія\n⛔ \d\d\.\d\d\.\d{4} · штраф 50 грн\n⛔ \d\d\.\d\d\.\d{4} · штраф 200 грн · запізнення на 20 хв\n\nРазом у списку: <b>250 грн<\/b>/);
+  // усі операції всіх
+  await h.text(OWNER, B.ops);
+  assert.match(h.kbTexts(h.last(OWNER)), /op:l:all:0[\s\S]*op:l:all:1[\s\S]*op:l:fine:0/);
+  await h.cb(OWNER, 'op:l:all:0');
+  assert.match(h.lastText(OWNER), /Операції<\/b> — усі працівники\n🎁 \d\d\.\d\d\.\d{4} · Юлія · бонус 300 грн · за суботу\n⛔[\s\S]*⛔/);
+  // працівник: не може штрафувати, бачить лише свої операції
+  E.link(h.db, 2, IR, null);
+  await h.text(IR, B.fine);
+  assert.match(h.lastText(IR), /Оберіть дію/);
+  await h.cb(IR, 'my:ops');
+  assert.match(h.lastText(IR), /Мої операції<\/b>\n— операцій ще немає/);
+  await h.cb(YU, 'my:ops');
+  assert.match(h.lastText(YU), /Мої операції<\/b>\n🎁[\s\S]*⛔[\s\S]*⛔/);
+});
+
+test('revenue: asked after the cash report, bonuses computed by the owner\'s rules, history day / week / month', async () => {
+  const h = await harness();
+  E.link(h.db, 1, YU, null); E.link(h.db, 2, IR, null);
+  const d = T.parts().date;
+  S.start(h.db, E.byId(h.db, 1), at(d, '00:05')); S.end(h.db, E.byId(h.db, 1), at(d, '00:35'));
+  S.start(h.db, E.byId(h.db, 2), at(d, '00:05')); S.end(h.db, E.byId(h.db, 2), at(d, '00:35'));
+  // власник задає умови кнопками: від 10 000 → 200 грн, від 20 000 → 2 %
+  await h.text(OWNER, B.revenue);
+  assert.match(h.lastText(OWNER), /Виручка<\/b>\nСьогодні \(\d\d\.\d\d\): ⚠️ не внесено/);
+  assert.match(h.kbTexts(h.last(OWNER)), /rev:set:today[\s\S]*rev:date[\s\S]*rev:rules/);
+  await h.cb(OWNER, 'rev:rules');
+  assert.match(h.lastText(OWNER), /Умов ще немає — бонуси не нараховуються/);
+  await h.cb(OWNER, 'br:add'); await h.text(OWNER, '10 000');
+  assert.match(h.kbTexts(h.last(OWNER)), /br:unit:uah[\s\S]*br:unit:pct/);
+  await h.cb(OWNER, 'br:unit:uah'); await h.text(OWNER, '200');
+  await h.cb(OWNER, 'br:add'); await h.text(OWNER, '20000'); await h.cb(OWNER, 'br:unit:pct'); await h.text(OWNER, '2');
+  assert.match(h.lastText(OWNER), /1\. від 10 000 грн → 200 грн\n2\. від 20 000 грн → 2 % виручки\nРозподіл: кожному, хто працював цього дня/);
+  assert.match(h.kbTexts(h.last(OWNER)), /br:del:0[\s\S]*br:del:1[\s\S]*br:split/);
+  // адміністратор (не власник) і працівник умов не змінюють
+  E.setRole(h.db, 2, 'admin', null);
+  await h.cb(IR, 'br:split'); await h.cb(IR, 'br:del:0'); await h.cb(YU, 'br:del:0');
+  assert.deepStrictEqual([V.rules(h.db).split, V.rules(h.db).tiers.length], ['each', 2]);
+  assert.ok(h.answers().some((t) => /лише власник/.test(t)));
+  E.setRole(h.db, 2, 'employee', null);
+  // працівниця: звіт каси → бот питає виручку → вводить
+  await h.text(YU, B.cash);
+  await h.photo(YU);
+  assert.match(h.lastText(YU), /вкажіть <b>денну виручку<\/b>/);
+  await h.photo(YU); // друге фото каси не ламає діалог
+  assert.deepStrictEqual(R.recent(h.db, 5).map((r) => r.category), ['cash', 'cash']);
+  await h.text(YU, 'дванадцять');
+  assert.match(h.lastText(YU), /цілим числом/);
+  await h.text(YU, '12 500');
+  assert.strictEqual(V.get(h.db, d).amount, 12500);
+  assert.match(h.lastText(YU), /Виручку за \d\d\.\d\d\.\d{4} записано: <b>12 500 грн<\/b>\.\n🎁 Ваш бонус за день: <b>200 грн<\/b>/);
+  assert.doesNotMatch(h.lastText(YU), /Юліанна/); // чужих бонусів працівник не бачить
+  assert.match(h.lastText(OWNER), /📈 Виручка за \d\d\.\d\d\.\d{4}: <b>12 500 грн<\/b> · Юлія\nБонуси: \n• Юлія — 200 грн\n• Юліанна — 200 грн/);
+  assert.match(h.lastText(GROUP), /📈 Виручка/);
+  // власник виправляє виручку → бонуси перераховано (2 % від 25 000 = 500)
+  await h.text(OWNER, B.revenue);
+  assert.match(h.lastText(OWNER), /Сьогодні \(\d\d\.\d\d\): <b>12 500 грн<\/b>[\s\S]*Бонуси працівникам за місяць: 400 грн[\s\S]*— 12 500 грн · бонуси 400 грн/);
+  await h.cb(OWNER, 'rev:set:today'); await h.text(OWNER, '25000');
+  assert.match(h.lastText(OWNER), /Виручка за <b>\d\d\.\d\d\.\d{4}<\/b>: <b>25 000 грн<\/b> \(було 12 500 грн\)\n\n<b>Бонуси за день:<\/b>\n• Юлія — 500 грн\n• Юліанна — 500 грн/);
+  assert.strictEqual(P.ops(h.db, { type: 'bonus' }).length, 2);
+  // інша дата
+  await h.cb(OWNER, 'rev:date'); await h.text(OWNER, '01.01.2030');
+  assert.match(h.lastText(OWNER), /ще не настала/);
+  const y = T.addDays(d, -1);
+  await h.text(OWNER, T.uaDate(y)); await h.text(OWNER, '8000');
+  assert.strictEqual(V.get(h.db, y).amount, 8000);
+  assert.match(h.lastText(OWNER), /Бонуси за день:<\/b>\nніхто не мав зміни цього дня/);
+  // «Пропустити» після звіту каси нічого не змінює
+  await h.text(IR, B.cash); await h.photo(IR);
+  assert.match(h.lastText(IR), /вже внесена: <b>25 000 грн<\/b>/);
+  await h.text(IR, B.skip);
+  assert.strictEqual(V.get(h.db, d).amount, 25000);
+  // розподіл «порівну» і видалення умови
+  await h.cb(OWNER, 'br:split');
+  assert.strictEqual(V.rules(h.db).split, 'shared');
+  await h.cb(OWNER, 'br:del:1');
+  assert.deepStrictEqual(V.rules(h.db).tiers.map((t) => t.from), [10000]);
+  await h.text(OWNER, B.settings);
+  assert.match(h.lastText(OWNER), /Умови бонусів: 1/);
+});
+
+test('editing: the owner fixes amount and comment or deletes a record; admins and employees cannot', async () => {
+  const h = await harness();
+  E.link(h.db, 1, YU, null); E.link(h.db, 2, IR, null); E.setRole(h.db, 2, 'admin', null);
+  const own = E.owner(h.db).id; const d = T.parts().date;
+  const f = P.addLedger(h.db, { emp_id: 1, type: 'fine', amount: 500, comment: 'помилка', admin_id: own, idem_key: 'f', ref_date: d });
+  const a = P.addLedger(h.db, { emp_id: 1, type: 'advance', amount: 1000, admin_id: own, idem_key: 'a', ref_date: d });
+  await h.cb(OWNER, 'op:l:all:1');
+  assert.match(h.kbTexts(h.last(OWNER)), new RegExp(`op:v:${a.id}[\\s\\S]*op:v:${f.id}`));
+  assert.match(h.lastText(OWNER), /Щоб виправити запис — натисніть його кнопку нижче/);
+  await h.cb(OWNER, `op:v:${f.id}`);
+  assert.match(h.lastText(OWNER), /Запис #1<\/b>\n⛔ \d\d\.\d\d\.\d{4} · Юлія · штраф 500 грн · помилка\nДодав\(ла\): Власник/);
+  assert.match(h.kbTexts(h.last(OWNER)), /op:a:1[\s\S]*op:c:1[\s\S]*op:d:1/);
+  await h.cb(OWNER, `op:a:${f.id}`); await h.text(OWNER, 'abc');
+  assert.match(h.lastText(OWNER), /ціле число/);
+  await h.text(OWNER, '50');
+  assert.match(h.lastText(OWNER), /Запис #1 виправлено:\n⛔ \d\d\.\d\d\.\d{4} · Юлія · штраф 50 грн · помилка · виправлено\nЗалишок Юлія: <b>-1 050 грн<\/b>/);
+  assert.match(h.lastText(GROUP), /виправив\(ла\) запис #1\nбуло: ⛔ [^\n]*штраф 500 грн[^\n]*\nстало: ⛔ [^\n]*штраф 50 грн/);
+  await h.cb(OWNER, `op:c:${f.id}`); await h.text(OWNER, 'запізнення');
+  assert.strictEqual(P.getLedger(h.db, f.id).comment, 'запізнення');
+  await h.cb(OWNER, `op:d:${a.id}`);
+  assert.match(h.kbTexts(h.last(OWNER)), /op:dok:2/);
+  await h.cb(OWNER, `op:dok:${a.id}`);
+  assert.match(h.lastText(OWNER), /🗑 Видалено: ➕ [^\n]*аванс 1 000 грн\nЗалишок Юлія: <b>-50 грн<\/b>/);
+  await h.cb(OWNER, `op:dok:${a.id}`); // повторний тап
+  assert.ok(h.answers().some((t) => /Запис не знайдено/.test(t)));
+  assert.strictEqual(P.ops(h.db, { empId: 1 }).length, 1);
+  // адміністратор бачить список без кнопок виправлення і не може редагувати
+  await h.cb(IR, 'op:l:all:1');
+  assert.doesNotMatch(h.kbTexts(h.last(IR)), /op:v:/);
+  await h.cb(IR, `op:a:${f.id}`); await h.cb(IR, `op:dok:${f.id}`);
+  assert.strictEqual(P.getLedger(h.db, f.id).amount, 50);
+  assert.ok(h.answers().some((t) => /лише власник/.test(t)));
+  // працівник взагалі не має доступу
+  const n = h.sent(YU).length;
+  await h.cb(YU, `op:v:${f.id}`); await h.cb(YU, `op:dok:${f.id}`);
+  assert.strictEqual(h.sent(YU).length, n);
+  assert.strictEqual(P.getLedger(h.db, f.id).deleted_at, null);
 });

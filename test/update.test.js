@@ -99,14 +99,14 @@ test('scheduler: late-check-in alert once per day, toggle, weekend window', asyn
   assert.strictEqual(r.late, false);
   r = await sch.tick(at('2026-09-21', '09:00'));
   assert.strictEqual(r.late, true);
-  assert.match(h.sent[h.sent.length - 1].text, /ще не відмітились: Юлія, Ірина/);
+  assert.match(h.sent[h.sent.length - 1].text, /ще не відмітились: Юлія, Юліанна, Яна, Софія/);
   r = await sch.tick(at('2026-09-21', '09:30'));
   assert.strictEqual(r.late, false); // once
-  // Sunday opens 09:00 → 10:00; Юлія checked in → only Ірина
+  // Sunday opens 09:00 → 10:00; Юлія checked in → the other three
   S.start(h.db, E.byId(h.db, 1), at('2026-09-27', '09:10'));
   r = await sch.tick(at('2026-09-27', '10:00'));
   assert.strictEqual(r.late, true);
-  assert.match(h.sent[h.sent.length - 1].text, /не відмітились: Ірина$/);
+  assert.match(h.sent[h.sent.length - 1].text, /не відмітились: Юліанна, Яна, Софія$/);
   h.db.setting('late_alert', '0');
   r = await sch.tick(at('2026-09-28', '10:00'));
   assert.strictEqual(r.late, false);
@@ -153,25 +153,58 @@ test('scheduler: update tick applies an update, notifies the group and restarts'
   assert.strictEqual(r.updated, false);
 });
 
-test('export: monthly workbook has four sheets with the right numbers', () => {
+test('export: monthly workbook has five sheets with hours, bonuses, fines, revenue', () => {
   const h = harness();
-  const yu = E.byId(h.db, 1);
+  const V = require('../src/revenue');
+  const yu = E.byId(h.db, 1); const own = E.owner(h.db).id;
   S.start(h.db, yu, at('2026-09-01', '09:00')); S.end(h.db, yu, at('2026-09-01', '15:00'));
   S.start(h.db, yu, at('2026-09-02', '09:00')); S.end(h.db, yu, at('2026-09-02', '19:30'));
-  P.addLedger(h.db, { emp_id: yu.id, type: 'advance', amount: 700, comment: 'на ліки', admin_id: E.owner(h.db).id, idem_key: 'x' });
+  P.addLedger(h.db, { emp_id: yu.id, type: 'advance', amount: 700, comment: 'на ліки', admin_id: own, idem_key: 'x', ref_date: '2026-09-02' });
+  P.addLedger(h.db, { emp_id: yu.id, type: 'fine', amount: 100, comment: 'запізнення', admin_id: own, idem_key: 'y', ref_date: '2026-09-02' });
+  V.setRules(h.db, { split: 'each', tiers: [{ from: 10000, unit: 'uah', value: 300 }] }, own);
+  V.set(h.db, '2026-09-02', 15000, { by: own, author: 'Власник' });
   const XLSX = require('xlsx');
   const wb = monthWorkbook(h.db, '2026-09');
-  assert.deepStrictEqual(wb.SheetNames, ['Підсумок', 'Зміни', 'Аванси і виплати', 'Звіти']);
+  assert.deepStrictEqual(wb.SheetNames, ['Підсумок', 'Зміни', 'Операції', 'Виручка', 'Звіти']);
   const sum = XLSX.utils.sheet_to_json(wb.Sheets['Підсумок'], { header: 1 });
-  assert.deepStrictEqual(sum[1], ['Юлія', '100 грн/год', 16.5, 990, 1650, 700, 0, 950]);
-  assert.deepStrictEqual(sum[sum.length - 1].slice(0, 5), ['Разом', '', 16.5, 990, 1650]);
+  //            name    pay            h     min  hours  bonus fines earned adv  pay  balance
+  assert.deepStrictEqual(sum[1], ['Юлія', '100 грн/год', 16.5, 990, 1650, 300, 100, 1850, 700, 0, 1150]);
+  assert.deepStrictEqual(sum[5].slice(0, 8), ['Разом', '', 16.5, 990, 1650, 300, 100, 1850]);
+  assert.deepStrictEqual(sum[7].slice(0, 5), ['Виручка за місяць', '', '', '', 15000]);
+  assert.deepStrictEqual(sum[8].slice(4, 6), [1850, '12 % виручки']);
   const sh = XLSX.utils.sheet_to_json(wb.Sheets['Зміни'], { header: 1 });
   assert.deepStrictEqual(sh[2].slice(0, 7), ['02.09.2026', 'Юлія', '09:00', '19:30', 630, '10 год 30 хв', 1050]);
-  const led = XLSX.utils.sheet_to_json(wb.Sheets['Аванси і виплати'], { header: 1 });
-  assert.deepStrictEqual(led[1].slice(1, 6), ['Юлія', 'аванс', 700, 'на ліки', 'Власник']);
+  const led = XLSX.utils.sheet_to_json(wb.Sheets['Операції'], { header: 1 });
+  assert.deepStrictEqual(led.slice(1).map((r) => [r[1], r[2], r[3]]), [['Юлія', 'аванс', 700], ['Юлія', 'штраф', 100], ['Юлія', 'бонус', 300]]);
+  assert.strictEqual(led[3][6], 'так'); // авто-бонус
+  const rv = XLSX.utils.sheet_to_json(wb.Sheets['Виручка'], { header: 1 });
+  assert.deepStrictEqual(rv[1], ['02.09.2026', 'ср', 15000, 300, 'Власник']);
   const f = monthXlsx(h.db, '2026-09');
   assert.strictEqual(f.name, 'LEVEL_NINE_2026-09.xlsx');
-  assert.ok(f.buffer.length > 3000);
   const back = XLSX.read(f.buffer, { type: 'buffer' });
-  assert.strictEqual(back.SheetNames.length, 4);
+  assert.strictEqual(back.SheetNames.length, 5);
+});
+
+test('daily report: revenue, hours, bonuses, fines, accruals, staff cost; bonuses recalculated before sending', async () => {
+  const h = harness();
+  const V = require('../src/revenue');
+  const sch = createScheduler({ db: h.db, notify: h.notify, api: h.api, now: () => at('2026-09-21', '22:30') });
+  const yu = E.byId(h.db, 1); const yl = E.byId(h.db, 2); const own = E.owner(h.db).id;
+  V.setRules(h.db, { split: 'each', tiers: [{ from: 10000, unit: 'uah', value: 200 }] }, own);
+  S.start(h.db, yu, at('2026-09-21', '08:00')); S.end(h.db, yu, at('2026-09-21', '15:00'));
+  V.set(h.db, '2026-09-21', 14000, { by: yu.id, author: 'Юлія' });           // виручку внесено, коли працювала лише Юлія
+  S.start(h.db, yl, at('2026-09-21', '15:00')); S.end(h.db, yl, at('2026-09-21', '21:30'));
+  P.addLedger(h.db, { emp_id: yl.id, type: 'fine', amount: 150, comment: 'запізнення', admin_id: own, idem_key: 'f', ref_date: '2026-09-21' });
+  const r = await sch.tick(at('2026-09-21', '22:30'));
+  assert.strictEqual(r.daily, true);
+  const t = h.sent.filter((s) => /Підсумок дня/.test(s.text)).pop().text;
+  assert.match(t, /Виручка:<\/b> 14 000 грн · внесла\(в\) Юлія/);
+  assert.match(t, /• Юлія — 7 год 00 хв · 700 грн \+ бонус 200 грн = <b>900 грн<\/b>/);
+  assert.match(t, /• Юліанна — 6 год 30 хв · 650 грн \+ бонус 200 грн − штраф 150 грн = <b>700 грн<\/b>/);
+  assert.match(t, /Години: 13 год 30 хв · за години 1 350 грн · бонуси 400 грн · штрафи 150 грн/);
+  assert.match(t, /Витрати на персонал за день: 1 600 грн<\/b> \(11 % виручки\)/);
+  // без виручки — попередження
+  const r2 = await sch.tick(at('2026-09-22', '22:30'));
+  assert.strictEqual(r2.daily, true);
+  assert.match(h.sent.filter((s) => /Підсумок дня 22\.09/.test(s.text)).pop().text, /Виручка:<\/b> ⚠️ не внесено/);
 });
