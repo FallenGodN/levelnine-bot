@@ -1,10 +1,14 @@
 'use strict';
 const crypto = require('crypto');
 
-// Ролі: employee · admin · coowner (усі права власника, але сповіщення йдуть власнику) · owner
+// Ролі: employee · desk (спільний акаунт рецепції: лише звіти й допомога) · admin · coowner (усі права власника, але сповіщення йдуть власнику) · owner
 const isAdmin = (e) => !!e && (e.role === 'admin' || e.role === 'owner' || e.role === 'coowner');
 /** Права власника: ставки, умови бонусів, виправлення записів, перейменування, ролі. */
 const isOwner = (e) => !!e && (e.role === 'owner' || e.role === 'coowner');
+
+/** Спільний акаунт на комп'ютері зали: за ним сидять самі працівники, тому жодних зарплат і чужих даних. */
+const isDesk = (e) => !!e && e.role === 'desk';
+const isDeskName = (name) => /рецепц|ресепш|recep/i.test(String(name || ''));
 
 function list(db, { activeOnly = true } = {}) {
   return db.prepare(`SELECT * FROM employees ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY role = 'owner', id`).all();
@@ -83,8 +87,8 @@ function remove(db, empId, actorId) {
 }
 
 const payText = (e) => (e.pay_type === 'hourly' ? `${e.rate} грн/год` : e.pay_type === 'daily' ? `${e.rate} грн/день` : e.pay_type === 'monthly' ? `${e.rate} грн/міс` : 'без зарплати');
-const roleText = (e) => (e.role === 'owner' ? 'власник' : e.role === 'coowner' ? 'співвласник (повні права)' : e.role === 'admin' ? 'адміністратор' : 'працівник');
+const roleText = (e) => (e.role === 'owner' ? 'власник' : e.role === 'coowner' ? 'співвласник (повні права)' : e.role === 'admin' ? 'адміністратор' : e.role === 'desk' ? 'рецепція (спільний акаунт, лише звіти)' : 'працівник');
 const came = (e) => (e.gender === 'm' ? 'Прийшов' : 'Прийшла');
 const left = (e) => (e.gender === 'm' ? 'Пішов' : 'Пішла');
 
-module.exports = { isAdmin, isOwner, list, byId, byTelegram, owner, admins, link, unlink, makeLinkCode, redeemCode, add, setRate, setRole, setActive, rename, hasHistory, remove, payText, roleText, came, left };
+module.exports = { isAdmin, isOwner, isDesk, isDeskName, list, byId, byTelegram, owner, admins, link, unlink, makeLinkCode, redeemCode, add, setRate, setRole, setActive, rename, hasHistory, remove, payText, roleText, came, left };

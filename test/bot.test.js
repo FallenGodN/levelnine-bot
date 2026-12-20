@@ -589,3 +589,47 @@ test('staff management: rename, remove from the list, delete forever, co-owner h
   assert.strictEqual(h.sent(MAX).length, n);
   assert.match(h.lastText(OWNER), /Юлія Коваль<\/b> прийшла/);
 });
+
+test('reception desk account: reports and revenue only; no salaries, no check-in, no admin screens; the owner changes the role', async () => {
+  const h = await harness();
+  const DESK = 8880001;
+  const d = E.add(h.db, { name: 'Рецепція', pay_type: 'none', rate: 0, gender: 'm', role: 'desk' }, null);
+  E.link(h.db, d.id, DESK, null);
+  E.link(h.db, 1, YU, null);
+  P.addLedger(h.db, { emp_id: 1, type: 'advance', amount: 500, admin_id: E.owner(h.db).id, idem_key: 'desk-a1' });
+  await h.text(DESK, '/start');
+  assert.match(h.kbTexts(h.last(DESK)), /Звіт каси[\s\S]*Фото-звіт[\s\S]*Проблема[\s\S]*Допомога/);
+  assert.doesNotMatch(h.kbTexts(h.last(DESK)), /Зарплата|Кабінет|Прийш|Пішов|Аванс|Штраф|Працівники|Операції|Налаштування|ТЕРМІНОВО|статистика/);
+  // на комп'ютері зали ще висить стара клавіатура адміністратора: кожна її кнопка лише повертає нове меню
+  for (const t of [B.panel, B.payroll, B.ops, B.employees, B.monthly, B.revenue, B.settings, B.advance, B.payout, B.fine, B.bonus, B.shifts, B.reports, B.alarm]) {
+    await h.text(DESK, t);
+    assert.match(h.lastText(DESK), /Оберіть дію кнопкою нижче/, t);
+    assert.doesNotMatch(h.lastText(DESK), /500|Юлія/, t);
+  }
+  // inline-кнопки зі старих повідомлень нічого не показують
+  const n = h.sent(DESK).length; const month = T.parts().month;
+  for (const data of [`sal:e:1:${month}`, 'cab:month', 'cab:day', 'op:l:all:0', 'op:l:advance:1', 'em:v:1', 'em:code:1', `mr:${month}`, `mr:x:${month}`, 'sh:w', 'hs:all', 'rev:m', 'rev:rules', 'st:daily', 'st:backup', `em:adm:${d.id}`, `em:desk:${d.id}`]) await h.cb(DESK, data);
+  assert.doesNotMatch(h.sent(DESK).slice(n).map((p) => p.text).join('\n'), /500|аванс|Юлія|Яна|Софія|грн/i);
+  assert.strictEqual(E.byId(h.db, d.id).role, 'desk');
+  // прихід, вихід, статистика, зарплата — лише з особистого телефону
+  for (const t of ['🟢 Прийшов', '🔴 Пішов', B.stats, B.salary]) { await h.text(DESK, t); assert.match(h.lastText(DESK), /спільний акаунт рецепції/, t); }
+  assert.ok(!S.openShiftOf(h.db, d.id));
+  assert.match((await h.text(DESK, '/help'), h.lastText(DESK)), /Спільний акаунт рецепції[\s\S]*PDF, Excel/);
+  // звіт каси файлом з комп'ютера + денна виручка
+  await h.text(DESK, B.cash); await h.doc(DESK, 'z-report.pdf', 'application/pdf');
+  assert.match(h.lastText(DESK), /денну виручку/);
+  await h.text(DESK, '18000');
+  assert.strictEqual(V.get(h.db, T.parts().date).amount, 18000);
+  assert.match(h.sent(OWNER).map((p) => p.text).join('\n'), /Звіт каси #1 від Рецепція/);
+  // власник: повернути права адміністратора і знову зробити рецепцією
+  await h.cb(OWNER, `em:v:${d.id}`);
+  assert.match(h.last(OWNER).text, /Рецепція<\/b> — рецепція \(спільний акаунт, лише звіти\)/);
+  assert.match(h.kbTexts(h.last(OWNER)), new RegExp(`Зробити адміном[\\s\\S]*em:desk:${d.id}`));
+  await h.cb(OWNER, `em:adm:${d.id}`);
+  assert.strictEqual(E.byId(h.db, d.id).role, 'admin');
+  await h.cb(OWNER, `em:desk:${d.id}`);
+  assert.strictEqual(E.byId(h.db, d.id).role, 'desk');
+  // працівниці з зарплатою цю роль дати не можна
+  await h.cb(OWNER, 'em:desk:1');
+  assert.strictEqual(E.byId(h.db, 1).role, 'employee');
+});

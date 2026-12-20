@@ -43,7 +43,13 @@ function adminKb(e) {
     .text(B.cash).text(B.problem).row()
     .text(B.help).text(B.alarm).text(B.settings).resized().persistent();
 }
-const menuKb = (e) => (E.isAdmin(e) ? adminKb(e) : employeeKb(e));
+/** Спільний акаунт рецепції: тільки звіти, проблема й інструкції. Прихід, вихід і зарплата — з особистого телефону. */
+function deskKb() {
+  return new Keyboard().text(B.cash).text(B.photo).row()
+    .text(B.problem).text(B.help).resized().persistent();
+}
+const menuKb = (e) => (E.isAdmin(e) ? adminKb(e) : E.isDesk(e) ? deskKb() : employeeKb(e));
+const DESK_NOTE = "Це спільний акаунт рецепції. Прихід, вихід, статистика й зарплата — лише з особистого телефону кожного працівника.";
 const cancelKb = () => new Keyboard().text(B.cancel).resized();
 const skipKb = () => new Keyboard().text(B.skip).text(B.cancel).resized();
 const doneKb = () => new Keyboard().text(B.done).text(B.cancel).resized();
@@ -127,6 +133,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
 
   function helpText(e) {
     const base = `<b>Як користуватись</b>\n${came(e)} — відмітити прихід. ${left(e)} — закрити зміну; зарплата рахується до хвилини. Якщо забули — бот закриє зміну сам о ${config.autoCloseTime}.\n${B.stats} — ваші години за місяць.\n${B.salary} — години, бонуси, штрафи, аванси, виплати, залишок: за день, тиждень і місяць.\n${B.cash} — сфотографуйте касу / звіт, надішліть і вкажіть денну виручку. ${B.photo} — будь-який фото-звіт для власника.\n${B.problem} — щось зламалось або сталось: опис + фото/відео, власник отримує одразу.\n${B.help} — інструкції по Level Nine та Instasport.`;
+    if (E.isDesk(e)) return `<b>Спільний акаунт рецепції</b>\n${B.cash} — надішліть фото каси або файл звіту (PDF, Excel) і вкажіть денну виручку. ${B.photo} — будь-який фото-звіт для власника.\n${B.problem} — щось зламалось або сталось: опис + фото/відео, власник отримує одразу.\n${B.help} — інструкції по Level Nine та Instasport.\n\n${DESK_NOTE}`;
     if (!E.isAdmin(e)) return base;
     return base + `\n\n<b>Керівник</b>\n${B.panel} — усі працівники: години, нараховано, бонуси, штрафи, аванси, витрати на персонал — за день, тиждень, місяць.\n${B.revenue} — внести денну виручку, історія за день / тиждень / місяць, умови бонусів.\n${B.payroll} — по працівнику. ${B.ops} — усі штрафи, аванси, виплати й бонуси; власник може виправити або видалити запис.\n${B.advance} · ${B.payout} · ${B.fine} · ${B.bonus} — кому → сума → коментар → підтвердити.\n${B.employees} — ставки, прив'язка Telegram. ${B.shifts} — хто працює, історія, виправити зміну.\n${B.reports} — звіти каси, фото-звіти, проблеми. ${B.monthly} — підсумки місяця, Excel.\n${B.alarm} — негайне повідомлення власнику та в адмін-групу.\n${B.help} → ➕ додати інструкцію (текст + фото).`;
   }
@@ -373,7 +380,14 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
         if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Права змінює лише власник' }); return 'answered'; }
         if (emp.role === 'owner') return;
         if (emp.role === 'coowner' && ctx.emp.role !== 'owner') { await ctx.answerCallbackQuery({ text: 'Права співвласника змінює лише власник' }); return 'answered'; }
-        E.setRole(db, emp.id, emp.role === 'employee' ? 'admin' : 'employee', ctx.emp.id);
+        E.setRole(db, emp.id, emp.role === 'employee' || emp.role === 'desk' ? 'admin' : 'employee', ctx.emp.id);
+        await say(ctx, `✅ ${esc(emp.name)} тепер ${E.roleText(E.byId(db, emp.id))}.`);
+        return showEmployee(ctx, emp.id);
+      }
+      if (a === 'desk') {
+        if (!E.isOwner(ctx.emp)) { await ctx.answerCallbackQuery({ text: 'Права змінює лише власник' }); return 'answered'; }
+        if (emp.role === 'owner' || emp.role === 'coowner' || emp.pay_type !== 'none') return;
+        E.setRole(db, emp.id, emp.role === 'desk' ? 'employee' : 'desk', ctx.emp.id);
         await say(ctx, `✅ ${esc(emp.name)} тепер ${E.roleText(E.byId(db, emp.id))}.`);
         return showEmployee(ctx, emp.id);
       }
@@ -518,8 +532,9 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (E.isOwner(ctx.emp)) kb.text("✏️ Перейменувати", `em:name:${emp.id}`);
     if (emp.role !== 'owner') {
       kb.text(emp.active ? '🚫 Прибрати зі списку' : '✅ Повернути', `em:act:${emp.id}`).row();
-      kb.text(emp.role === 'employee' ? '👑 Зробити адміном' : '👤 Зняти права', `em:adm:${emp.id}`);
+      kb.text(emp.role === 'employee' || emp.role === 'desk' ? '👑 Зробити адміном' : '👤 Зняти права', `em:adm:${emp.id}`);
       if (ctx.emp.role === 'owner') kb.text(emp.role === 'coowner' ? '⭐ Зняти повні права' : '⭐ Повні права', `em:full:${emp.id}`);
+      if (E.isOwner(ctx.emp) && emp.pay_type === 'none' && emp.role !== 'coowner') kb.row().text(emp.role === 'desk' ? '👤 Звичайний акаунт (не рецепція)' : '🖥 Спільний акаунт рецепції', `em:desk:${emp.id}`);
       if (E.isOwner(ctx.emp) && !E.hasHistory(db, emp.id)) kb.row().text('🗑 Видалити назавжди', `em:del:${emp.id}`);
     }
     const lines = [
@@ -841,6 +856,7 @@ function createBot({ token = 'test', db, deps = {}, botInfo, download }) {
     if (f) return onFlowText(ctx, f, text);
 
     const e = ctx.emp;
+    if (E.isDesk(e) && (text === came(e) || text === left(e) || text === B.stats || text === B.salary)) return menu(ctx, DESK_NOTE);
     if (text === came(e)) return doStart(ctx);
     if (text === left(e)) return doEnd(ctx);
     if (text === B.stats) return myStats(ctx);

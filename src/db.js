@@ -3,13 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const config = require('./config');
+const { isDeskName } = require('./employees');
 const T = require('./time');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS employees (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'employee',      -- employee | admin | owner
+  role TEXT NOT NULL DEFAULT 'employee',      -- employee | desk | admin | coowner | owner
   pay_type TEXT NOT NULL DEFAULT 'daily',     -- daily | monthly | none
   rate INTEGER NOT NULL DEFAULT 0,            -- грн за день або за місяць
   gender TEXT NOT NULL DEFAULT 'f',           -- f | m — для підписів кнопок
@@ -123,7 +124,7 @@ const SEED = [
   ...STAFF.map((name) => ({ name, role: 'employee', pay_type: 'hourly', rate: config.hourlyRate, gender: 'f' })),
   { name: 'Власник', role: 'owner', pay_type: 'none', rate: 0, gender: 'm' },
 ];
-const SCHEMA_V = 4;
+const SCHEMA_V = 5;
 const defaultRules = () => JSON.stringify({ split: 'each', tiers: (config.defaultBonusTiers || []).map(([from, value]) => ({ from, unit: 'uah', value })) });
 const hasRules = (db) => { try { return (JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'bonus_rules'").get()?.value || 'null')?.tiers || []).length > 0; } catch (_) { return false; } };
 const putRules = (db) => { if ((config.defaultBonusTiers || []).length) db.prepare("INSERT INTO settings (key, value) VALUES ('bonus_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(defaultRules()); };
@@ -190,6 +191,16 @@ function migrate(db, file) {
     // таблиця бонусів від власника — якщо він ще не задав своїх умов
     if (!hasRules(db)) putRules(db);
   }
+  if (v < 5) {
+    // 20.12.2026: акаунт Telegram на комп'ютері зали — спільний, за ним сидять працівники. Права адміністратора
+    // (чужі зарплати, аванси, штрафи) йому не потрібні: лишаємо тільки звіти. Власник може повернути права кнопкою 👑.
+    const ids = (config.extraAdmins || []).filter((a) => isDeskName(a.name)).map((a) => a.telegram_id);
+    for (const e of db.prepare("SELECT id, name, telegram_id FROM employees WHERE role = 'admin' AND pay_type = 'none'").all()) {
+      if (!isDeskName(e.name) || !ids.includes(e.telegram_id)) continue;
+      db.prepare("UPDATE employees SET role = 'desk' WHERE id = ?").run(e.id);
+      db.prepare("INSERT INTO audit (actor_id, action, details) VALUES (NULL, 'employee.role', ?)").run(JSON.stringify({ migration: 5, empId: e.id, role: 'desk' }));
+    }
+  }
   if (v < SCHEMA_V) setV(SCHEMA_V);
 }
 
@@ -213,8 +224,8 @@ function open(file) {
   }
   for (const a of config.extraAdmins || []) {
     const has = db.prepare('SELECT id, role FROM employees WHERE telegram_id = ?').get(a.telegram_id);
-    if (!has) db.prepare("INSERT INTO employees (name, role, pay_type, rate, gender, telegram_id) VALUES (?, 'admin', 'none', 0, 'm', ?)").run(a.name, a.telegram_id);
-    else if (has.role === 'employee') db.prepare("UPDATE employees SET role = 'admin' WHERE id = ?").run(has.id);
+    // лише створюємо запис: далі роль змінює власник кнопками, і перезапуск її не повертає
+    if (!has) db.prepare("INSERT INTO employees (name, role, pay_type, rate, gender, telegram_id) VALUES (?, ?, 'none', 0, 'm', ?)").run(a.name, isDeskName(a.name) ? 'desk' : 'admin', a.telegram_id);
   }
   // співвласник — лише якщо така людина вже є в базі (нових записів не створюємо)
   for (const id of config.coOwners || []) db.prepare("UPDATE employees SET role = 'coowner' WHERE telegram_id = ? AND role IN ('employee','admin')").run(id);

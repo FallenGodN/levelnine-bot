@@ -40,7 +40,7 @@ test('migration: an old daily base becomes hourly, the cleaner is deactivated, n
   assert.ok(require('fs').readdirSync(require('path').join(require('path').dirname(file), 'backups')).some((f) => /^before-v\d+-/.test(f)));
   assert.strictEqual(E.list(db, { activeOnly: false }).find((e) => e.name === 'Прибиральник').active, 0);
   assert.deepStrictEqual([R.byId(db, 1).category, R.byId(db, 1).status], ['cash', 'new']);
-  assert.strictEqual(db.setting('schema_v'), '4');
+  assert.strictEqual(db.setting('schema_v'), '5');
   db.close();
   const again = open(file);
   assert.strictEqual(E.list(again).length, 5); again.close();
@@ -316,7 +316,7 @@ test("owner's bonus table is the default; migration v4 installs it and gives the
     assert.deepStrictEqual([long.id, long.name, P.accruedMonth(db, long, '2026-12')], [yu.id, 'Юліанна', 800]);
     assert.deepStrictEqual(E.list(db).filter((e) => e.pay_type !== 'none').map((e) => e.name), ['Юліанна', 'Юлія', 'Яна', 'Софія']);
     assert.strictEqual(V.rules(db).tiers.length, 11);
-    assert.strictEqual(db.setting('schema_v'), '4');
+    assert.strictEqual(db.setting('schema_v'), '5');
     // власник змінив умови → наступний запуск їх не перезаписує; імена вдруге не міняються
     V.setRules(db, { split: 'shared', tiers: [{ from: 0, unit: 'pct', value: 1 }] }, null); db.close();
     db = open(file);
@@ -332,4 +332,34 @@ test("owner's bonus table is the default; migration v4 installs it and gives the
     assert.strictEqual(E.byTelegram(db, 3003).name, 'Юліанна');
     db.close();
   } finally { config.defaultBonusTiers = []; }
+});
+
+test('reception account: migration v5 takes admin rights from the shared gym account once; later the owner decides', () => {
+  const config = require('../src/config');
+  const file = tmpFile('desk.sqlite');
+  config.extraAdmins = [{ telegram_id: 5550001, name: 'Рецепція' }, { telegram_id: 5550002, name: 'Олена' }];
+  try {
+    // стара база v4: обидва акаунти з EXTRA_ADMINS — адміністратори
+    let db = open(file);
+    db.prepare("UPDATE employees SET role = 'admin' WHERE telegram_id IN (5550001, 5550002)").run();
+    const yu = byName(db, 'Юлія');
+    S.start(db, yu, at('2026-12-01', '09:00')); S.end(db, yu, at('2026-12-01', '17:00'));
+    db.setting('schema_v', '4'); db.close();
+    db = open(file);
+    const desk = E.byTelegram(db, 5550001); const olena = E.byTelegram(db, 5550002);
+    assert.deepStrictEqual([desk.role, E.isAdmin(desk), E.isDesk(desk), E.roleText(desk)], ['desk', false, true, 'рецепція (спільний акаунт, лише звіти)']);
+    assert.deepStrictEqual([olena.role, E.isAdmin(olena)], ['admin', true]); // іншого адміністратора не чіпаємо
+    assert.strictEqual(db.setting('schema_v'), '5');
+    assert.strictEqual(P.accruedMonth(db, byName(db, 'Юлія'), '2026-12'), 800); // дані на місці
+    assert.ok(!E.admins(db).some((a) => a.telegram_id === 5550001));
+    // власник повернув права рецепції та зняв їх з Олени → перезапуск нічого не повертає
+    E.setRole(db, desk.id, 'admin', null); E.setRole(db, olena.id, 'employee', null); db.close();
+    db = open(file);
+    assert.deepStrictEqual([E.byTelegram(db, 5550001).role, E.byTelegram(db, 5550002).role], ['admin', 'employee']);
+    db.close();
+    // нова база: акаунт рецепції одразу без прав адміністратора
+    db = open(tmpFile('desk2.sqlite'));
+    assert.deepStrictEqual([E.byTelegram(db, 5550001).role, E.byTelegram(db, 5550002).role], ['desk', 'admin']);
+    db.close();
+  } finally { config.extraAdmins = []; }
 });
