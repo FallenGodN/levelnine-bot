@@ -123,7 +123,10 @@ const SEED = [
   ...STAFF.map((name) => ({ name, role: 'employee', pay_type: 'hourly', rate: config.hourlyRate, gender: 'f' })),
   { name: 'Власник', role: 'owner', pay_type: 'none', rate: 0, gender: 'm' },
 ];
-const SCHEMA_V = 3;
+const SCHEMA_V = 4;
+const defaultRules = () => JSON.stringify({ split: 'each', tiers: (config.defaultBonusTiers || []).map(([from, value]) => ({ from, unit: 'uah', value })) });
+const hasRules = (db) => { try { return (JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'bonus_rules'").get()?.value || 'null')?.tiers || []).length > 0; } catch (_) { return false; } };
+const putRules = (db) => { if ((config.defaultBonusTiers || []).length) db.prepare("INSERT INTO settings (key, value) VALUES ('bonus_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(defaultRules()); };
 
 /** Міграції для баз, створених попередніми версіями. */
 function migrate(db, file) {
@@ -145,7 +148,7 @@ function migrate(db, file) {
   db.exec('CREATE INDEX IF NOT EXISTS ledger_ref ON ledger(ref_date)');
 
   const setV = (n) => db.prepare("INSERT INTO settings (key, value) VALUES ('schema_v', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(n));
-  if (db.prepare('SELECT COUNT(*) c FROM employees').get().c === 0) { setV(SCHEMA_V); return; } // нова база: сід нижче вже актуальний
+  if (db.prepare('SELECT COUNT(*) c FROM employees').get().c === 0) { if (!hasRules(db)) putRules(db); setV(SCHEMA_V); return; } // нова база: сід нижче вже актуальний
   const v = Number(db.prepare("SELECT value FROM settings WHERE key = 'schema_v'").get()?.value || 0);
   if (v < SCHEMA_V && file && file !== ':memory:') {
     // копія бази перед зміною складу — на випадок, якщо щось піде не так
@@ -173,6 +176,19 @@ function migrate(db, file) {
       const paid = db.prepare("SELECT COUNT(*) c FROM employees WHERE active = 1 AND pay_type <> 'none'").get().c;
       if (paid < STAFF.length) db.prepare("INSERT INTO employees (name, role, pay_type, rate, gender) VALUES (?, 'employee', 'hourly', ?, 'f')").run(name, config.hourlyRate);
     }
+  }
+  if (v < 4) {
+    // 20.12.2026: «Юліанна» — це працівниця, яка працює з вересня (її запис досі звався «Юлія»), а «Юлія» — нова.
+    // Міняємо імена місцями лише в однозначному випадку: у «Юлії» є зміни, а «Юліанна» — порожній неприв'язаний запис.
+    const withShifts = db.prepare("SELECT e.id FROM employees e WHERE e.name = 'Юлія' AND e.active = 1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.emp_id = e.id)").all();
+    const empty = db.prepare("SELECT e.id FROM employees e WHERE e.name = 'Юліанна' AND e.telegram_id IS NULL AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.emp_id = e.id) AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.emp_id = e.id)").all();
+    if (withShifts.length === 1 && empty.length === 1) {
+      db.prepare("UPDATE employees SET name = 'Юлія' WHERE id = ?").run(empty[0].id);
+      db.prepare("UPDATE employees SET name = 'Юліанна' WHERE id = ?").run(withShifts[0].id);
+      db.prepare("INSERT INTO audit (actor_id, action, details) VALUES (NULL, 'employee.rename', ?)").run(JSON.stringify({ migration: 4, renamed: { [withShifts[0].id]: 'Юлія → Юліанна', [empty[0].id]: 'Юліанна → Юлія' } }));
+    }
+    // таблиця бонусів від власника — якщо він ще не задав своїх умов
+    if (!hasRules(db)) putRules(db);
   }
   if (v < SCHEMA_V) setV(SCHEMA_V);
 }

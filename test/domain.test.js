@@ -1,5 +1,6 @@
 'use strict';
 const test = require('node:test');
+require('../src/config').defaultBonusTiers = []; // тести задають умови бонусів самі
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -36,10 +37,10 @@ test('migration: an old daily base becomes hourly, the cleaner is deactivated, n
   const db = open(file);
   assert.deepStrictEqual(E.list(db).map((e) => [e.name, e.pay_type, e.rate]), [['Юлія', 'hourly', 100], ['Юліанна', 'hourly', 100], ['Яна', 'hourly', 100], ['Софія', 'hourly', 100], ['Власник', 'none', 0]]);
   assert.strictEqual(E.list(db, { activeOnly: false }).find((e) => e.name === 'Ірина').active, 0); // Ірину прибрано, історія лишилась
-  assert.ok(require('fs').readdirSync(require('path').join(require('path').dirname(file), 'backups')).some((f) => /^before-v3-/.test(f)));
+  assert.ok(require('fs').readdirSync(require('path').join(require('path').dirname(file), 'backups')).some((f) => /^before-v\d+-/.test(f)));
   assert.strictEqual(E.list(db, { activeOnly: false }).find((e) => e.name === 'Прибиральник').active, 0);
   assert.deepStrictEqual([R.byId(db, 1).category, R.byId(db, 1).status], ['cash', 'new']);
-  assert.strictEqual(db.setting('schema_v'), '3');
+  assert.strictEqual(db.setting('schema_v'), '4');
   db.close();
   const again = open(file);
   assert.strictEqual(E.list(again).length, 5); again.close();
@@ -287,4 +288,48 @@ test('employees: rename keeps history, duplicate names refused; delete only with
   E.setRole(db, yu.id, 'coowner', ow.id);
   assert.deepStrictEqual([E.isOwner(E.byId(db, yu.id)), E.owner(db).id], [true, ow.id]);
   assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM audit WHERE action IN ('employee.rename','employee.delete')").get().c, 2);
+});
+
+test("owner's bonus table is the default; migration v4 installs it and gives the long-serving employee the name Юліанна", () => {
+  const config = require('../src/config'); const V = require('../src/revenue');
+  config.defaultBonusTiers = [[0, 100], [15000, 200], [20000, 300], [25000, 400], [30000, 500], [35000, 600], [40000, 700], [45000, 800], [50000, 1000], [55000, 1200], [60000, 1500]];
+  try {
+    // нова база одразу має таблицю
+    let db = fresh();
+    const r = V.rules(db);
+    assert.deepStrictEqual([r.split, r.tiers.length], ['each', 11]);
+    const bonus = (amount) => V.calcBonus(r, amount, 1).perPerson;
+    assert.deepStrictEqual([0, 9000, 14999, 15000, 19999, 20000, 27500, 30000, 39999, 40000, 49999, 50000, 54999, 55000, 59999, 60000, 95000].map(bonus),
+      [100, 100, 100, 200, 200, 300, 400, 500, 600, 700, 800, 1000, 1000, 1200, 1200, 1500, 1500]);
+    assert.strictEqual(V.calcBonus(r, 32000, 2).perPerson, 500); // кожному, хто працював
+    db.close();
+    // стара база v3: «Юлія» з історією + порожня «Юліанна» → імена міняються місцями, історія лишається за людиною
+    const file = tmpFile('v3.sqlite');
+    db = open(file);
+    const yu = byName(db, 'Юлія');
+    E.link(db, yu.id, 2001, null);
+    S.start(db, yu, at('2026-12-01', '09:00')); S.end(db, yu, at('2026-12-01', '17:00'));
+    db.prepare("DELETE FROM settings WHERE key = 'bonus_rules'").run();
+    db.setting('schema_v', '3'); db.close();
+    db = open(file);
+    const long = E.byTelegram(db, 2001);
+    assert.deepStrictEqual([long.id, long.name, P.accruedMonth(db, long, '2026-12')], [yu.id, 'Юліанна', 800]);
+    assert.deepStrictEqual(E.list(db).filter((e) => e.pay_type !== 'none').map((e) => e.name), ['Юліанна', 'Юлія', 'Яна', 'Софія']);
+    assert.strictEqual(V.rules(db).tiers.length, 11);
+    assert.strictEqual(db.setting('schema_v'), '4');
+    // власник змінив умови → наступний запуск їх не перезаписує; імена вдруге не міняються
+    V.setRules(db, { split: 'shared', tiers: [{ from: 0, unit: 'pct', value: 1 }] }, null); db.close();
+    db = open(file);
+    assert.deepStrictEqual([V.rules(db).split, V.rules(db).tiers.length, E.byTelegram(db, 2001).name], ['shared', 1, 'Юліанна']);
+    db.close();
+    // якщо «Юліанна» вже прив'язана або має зміни — нічого не чіпаємо
+    const file2 = tmpFile('v3b.sqlite');
+    db = open(file2);
+    S.start(db, byName(db, 'Юлія'), at('2026-12-01', '09:00')); S.end(db, byName(db, 'Юлія'), at('2026-12-01', '17:00'));
+    E.link(db, byName(db, 'Юліанна').id, 3003, null);
+    db.setting('schema_v', '3'); db.close();
+    db = open(file2);
+    assert.strictEqual(E.byTelegram(db, 3003).name, 'Юліанна');
+    db.close();
+  } finally { config.defaultBonusTiers = []; }
 });

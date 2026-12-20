@@ -1,5 +1,6 @@
 'use strict';
 const test = require('node:test');
+require('../src/config').defaultBonusTiers = []; // тести задають умови бонусів самі
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
